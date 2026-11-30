@@ -77,18 +77,32 @@ function AnimatedBand({
   );
 }
 
-export function PageBlock({ page, x }: { page: VPage; x: number }) {
+export function PageBlock({
+  page,
+  x,
+  selectedSlot = null,
+  onSlot,
+  onHeader,
+}: {
+  page: VPage;
+  x: number;
+  selectedSlot?: number | null;
+  onSlot?: (slot: number) => void;
+  onHeader?: () => void;
+}) {
   const scaleMode = useDb((s) => s.scaleMode);
   const current = useDb((s) => s.current);
-  const selected = useDb((s) => s.selected);
-  const select = useDb((s) => s.select);
   const [hovered, setHovered] = useState<number | null>(null);
+  const hover = (v: number | null) => {
+    setHovered(v);
+    document.body.style.cursor = v === null ? "" : "pointer";
+  };
   const glass = useRef<MeshStandardMaterial>(null);
 
   const layout = useMemo(() => layoutPage(page, scaleMode), [page, scaleMode]);
   const isCurrent = current !== null && pageOf(current) === page.pageId;
   const curSlot = isCurrent && current ? slotOf(current) : null;
-  const isSelected = selected?.pageId === page.pageId;
+  const isSelected = selectedSlot !== null;
   const flash = isCurrent && current ? FLASH[current.type] : undefined;
 
   useFrame((_, dt) => {
@@ -101,7 +115,7 @@ export function PageBlock({ page, x }: { page: VPage; x: number }) {
 
   const broken = !page.checksumOk || !page.valid;
   const edge = broken ? "#ff4d4d" : isSelected ? "#ffffff" : "#56688f";
-  const selSlot = isSelected ? (selected?.slot ?? null) : null;
+  const selSlot = selectedSlot;
   const pointerSlot = curSlot ?? selSlot ?? hovered;
   const slotBand = layout.slots.find((s) => s.slot === pointerSlot);
   const tupleBand = layout.segments.find((s): s is TupleBand => s.kind === "tuple" && s.slot === pointerSlot);
@@ -113,13 +127,7 @@ export function PageBlock({ page, x }: { page: VPage; x: number }) {
   return (
     <group position={[x, 0, 0]}>
       {/* the page itself */}
-      <mesh
-        position={[0, PAGE_H / 2, 0]}
-        onClick={(e) => {
-          e.stopPropagation();
-          select(page.pageId);
-        }}
-      >
+      <mesh position={[0, PAGE_H / 2, 0]}>
         <boxGeometry args={[PAGE_W + 0.08, PAGE_H + 0.08, PAGE_D + 0.08]} />
         <meshStandardMaterial
           ref={glass}
@@ -138,7 +146,16 @@ export function PageBlock({ page, x }: { page: VPage; x: number }) {
         width={PAGE_W}
         depth={PAGE_D}
         color={broken ? "#ff4d4d" : "#6c7cff"}
-        highlight={isCurrent && current?.type === "HeaderUpdated" ? 1.2 : 0}
+        highlight={isCurrent && current?.type === "HeaderUpdated" ? 1.2 : hovered === -1 ? 0.6 : 0}
+        onClick={
+          onHeader &&
+          ((e) => {
+            e.stopPropagation();
+            document.body.style.cursor = "";
+            onHeader();
+          })
+        }
+        onHover={onHeader && ((over) => hover(over ? -1 : null))}
       />
 
       {/* slot array: one 4-byte entry per tuple */}
@@ -166,11 +183,15 @@ export function PageBlock({ page, x }: { page: VPage; x: number }) {
             depth={PAGE_D}
             color={slotColor(seg.slot)}
             highlight={curSlot === seg.slot ? 1.6 : pointerSlot === seg.slot ? 0.6 : 0}
-            onClick={(e) => {
-              e.stopPropagation();
-              select(page.pageId, seg.slot);
-            }}
-            onHover={(over) => setHovered(over ? seg.slot : null)}
+            onClick={
+              onSlot &&
+              ((e) => {
+                e.stopPropagation();
+                document.body.style.cursor = "";
+                onSlot(seg.slot);
+              })
+            }
+            onHover={(over) => hover(over ? seg.slot : null)}
           />
         ) : (
           <AnimatedBand

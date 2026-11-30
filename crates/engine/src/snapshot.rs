@@ -108,13 +108,10 @@ pub(crate) fn detail(id: PageId, raw: &[u8; PAGE_SIZE]) -> PageDetail {
     let summary = summarize(id, raw);
     let field_u16 = |at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]);
     let stored_checksum = u32::from_le_bytes(raw[12..16].try_into().unwrap());
-    let computed_checksum = {
-        let mut h = crc32fast::Hasher::new();
-        h.update(&raw[..12]);
-        h.update(&[0u8; 4]);
-        h.update(&raw[16..]);
-        h.finalize()
-    };
+    let computed_checksum = crate::trace::crc32(
+        &[&raw[..12], &[0u8; 4], &raw[16..]],
+        &mut crate::trace::Tracer::default(),
+    );
     PageDetail {
         summary,
         lsn: u64::from_le_bytes(raw[4..12].try_into().unwrap()),

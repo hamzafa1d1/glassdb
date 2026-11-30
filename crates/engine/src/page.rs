@@ -23,6 +23,7 @@
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::trace::{clip, crc32, AluOp, MicroOp, Tracer};
 
 pub type PageId = u32;
 
@@ -235,6 +236,11 @@ impl Page {
 
     /// Stores a tuple and returns where it went.
     pub fn insert(&mut self, tuple: &[u8]) -> Result<InsertInfo> {
+        self.insert_traced(tuple, &mut Tracer::default())
+    }
+
+    /// [`Page::insert`], recording each primitive step in `t`.
+    pub fn insert_traced(&mut self, tuple: &[u8], t: &mut Tracer) -> Result<InsertInfo> {
         if tuple.is_empty() {
             return Err(Error::EmptyTuple);
         }
@@ -244,9 +250,68 @@ impl Page {
                 max: MAX_TUPLE_SIZE,
             });
         }
+        let len = tuple.len() as u16;
+        t.op(|| MicroOp::Set {
+            reg: "len".into(),
+            what: "length of the new row".into(),
+            value: len as u64,
+        });
+        let upper = self.load_u16(
+            t,
+            "upper",
+            "header.upper (where row data starts)",
+            OFF_UPPER,
+        );
+        let lower = self.load_u16(
+            t,
+            "lower",
+            "header.lower (end of the slot array)",
+            OFF_LOWER,
+        );
+        let free = (upper - lower) as usize;
+        t.op(|| MicroOp::Alu {
+            op: AluOp::Sub,
+            a: upper as u64,
+            b: lower as u64,
+            result: free as u64,
+            dst: "free".into(),
+            why: "free space = upper - lower".into(),
+        });
+
         let reuse = self.first_dead_slot();
+        let slot_count = self.slot_count();
+        t.op(|| MicroOp::Branch {
+            test: match reuse {
+                Some(s) => format!("slot {s} is dead, so reuse it"),
+                None => "no dead slot, so a new 4-byte slot entry is needed".into(),
+            },
+            a: reuse.unwrap_or(slot_count) as u64,
+            b: slot_count as u64,
+            taken: reuse.is_some(),
+            why: "look for a dead slot before growing the slot array".into(),
+        });
         let needed = self.space_needed(tuple.len());
-        let free = self.free_space();
+        if reuse.is_none() {
+            t.op(|| MicroOp::Alu {
+                op: AluOp::Add,
+                a: len as u64,
+                b: SLOT_SIZE as u64,
+                result: needed as u64,
+                dst: "needed".into(),
+                why: "row bytes + one slot entry".into(),
+            });
+        }
+        t.op(|| MicroOp::Branch {
+            test: "needed <= free".into(),
+            a: needed as u64,
+            b: free as u64,
+            taken: needed <= free,
+            why: if needed <= free {
+                "it fits on this page".into()
+            } else {
+                "it does not fit".into()
+            },
+        });
         if needed > free {
             return Err(Error::PageFull {
                 page_id: self.id(),
@@ -255,20 +320,43 @@ impl Page {
             });
         }
 
-        let len = tuple.len() as u16;
-        let offset = self.upper() - len;
+        let offset = upper - len;
+        t.op(|| MicroOp::Alu {
+            op: AluOp::Sub,
+            a: upper as u64,
+            b: len as u64,
+            result: offset as u64,
+            dst: "offset".into(),
+            why: "the row goes right below the current upper".into(),
+        });
         self.data[offset as usize..offset as usize + tuple.len()].copy_from_slice(tuple);
-        self.set_upper(offset);
+        t.op(|| MicroOp::Copy {
+            what: "row bytes".into(),
+            dst: offset,
+            len,
+            bytes: clip(tuple),
+        });
+        self.store_u16(t, "header.upper = offset", OFF_UPPER, offset);
 
         let slot = match reuse {
             Some(s) => s,
             None => {
-                let s = self.slot_count();
-                self.set_lower(self.lower() + SLOT_SIZE as u16);
-                s
+                let new_lower = lower + SLOT_SIZE as u16;
+                t.op(|| MicroOp::Alu {
+                    op: AluOp::Add,
+                    a: lower as u64,
+                    b: SLOT_SIZE as u64,
+                    result: new_lower as u64,
+                    dst: "lower".into(),
+                    why: "the slot array grows by one entry".into(),
+                });
+                self.store_u16(t, "header.lower", OFF_LOWER, new_lower);
+                slot_count
             }
         };
-        self.write_slot(slot, offset, len);
+        let base = self.slot_addr(t, slot);
+        self.store_u16(t, &format!("slot[{slot}].offset"), base, offset);
+        self.store_u16(t, &format!("slot[{slot}].len"), base + 2, len);
         Ok(InsertInfo {
             slot,
             offset,
@@ -277,36 +365,135 @@ impl Page {
         })
     }
 
+    /// Computes the address of a slot entry: `24 + slot * 4`.
+    fn slot_addr(&self, t: &mut Tracer, slot: u16) -> usize {
+        let scaled = slot as usize * SLOT_SIZE;
+        let base = HEADER_SIZE + scaled;
+        t.op(|| MicroOp::Alu {
+            op: AluOp::Mul,
+            a: slot as u64,
+            b: SLOT_SIZE as u64,
+            result: scaled as u64,
+            dst: "tmp".into(),
+            why: "each slot entry is 4 bytes".into(),
+        });
+        t.op(|| MicroOp::Alu {
+            op: AluOp::Add,
+            a: HEADER_SIZE as u64,
+            b: scaled as u64,
+            result: base as u64,
+            dst: "addr".into(),
+            why: format!("slot {slot} starts after the 24-byte header"),
+        });
+        base
+    }
+
+    fn load_u16(&self, t: &mut Tracer, reg: &str, what: &str, addr: usize) -> u16 {
+        let v = self.get_u16(addr);
+        t.op(|| MicroOp::Load {
+            reg: reg.into(),
+            what: what.into(),
+            addr: addr as u16,
+            bytes: self.data[addr..addr + 2].to_vec(),
+            value: v as u64,
+        });
+        v
+    }
+
+    fn store_u16(&mut self, t: &mut Tracer, what: &str, addr: usize, v: u16) {
+        self.put_u16(addr, v);
+        t.op(|| MicroOp::Store {
+            what: what.into(),
+            addr: addr as u16,
+            value: v as u64,
+            bytes: v.to_le_bytes().to_vec(),
+        });
+    }
+
     /// Returns the bytes of a live tuple.
     pub fn get(&self, slot: u16) -> Result<&[u8]> {
-        let s = self.slot(slot).ok_or(Error::SlotOutOfRange {
-            page_id: self.id(),
-            slot,
-        })?;
-        if !s.live {
+        self.get_traced(slot, &mut Tracer::default())
+    }
+
+    /// [`Page::get`], recording each primitive step in `t`.
+    pub fn get_traced(&self, slot: u16, t: &mut Tracer) -> Result<&[u8]> {
+        let (offset, len) = self.read_slot_traced(t, slot)?;
+        let bytes = &self.data[offset as usize..offset as usize + len as usize];
+        t.op(|| MicroOp::ReadBytes {
+            what: "row bytes".into(),
+            src: offset,
+            len,
+            bytes: clip(bytes),
+        });
+        Ok(bytes)
+    }
+
+    /// Finds a slot entry and checks it is live. Returns `(offset, len)`.
+    fn read_slot_traced(&self, t: &mut Tracer, slot: u16) -> Result<(u16, u16)> {
+        t.op(|| MicroOp::Set {
+            reg: "slot".into(),
+            what: "slot number from the row address".into(),
+            value: slot as u64,
+        });
+        let count = self.slot_count();
+        t.op(|| MicroOp::Branch {
+            test: "slot < slot count".into(),
+            a: slot as u64,
+            b: count as u64,
+            taken: slot < count,
+            why: if slot < count {
+                "the slot exists".into()
+            } else {
+                "no such slot".into()
+            },
+        });
+        if slot >= count {
+            return Err(Error::SlotOutOfRange {
+                page_id: self.id(),
+                slot,
+            });
+        }
+        let base = self.slot_addr(t, slot);
+        let offset = self.load_u16(t, "offset", &format!("slot[{slot}].offset"), base);
+        let len = self.load_u16(t, "len", &format!("slot[{slot}].len"), base + 2);
+        t.op(|| MicroOp::Branch {
+            test: "len != 0".into(),
+            a: len as u64,
+            b: 0,
+            taken: len != 0,
+            why: if len != 0 {
+                "the row is live".into()
+            } else {
+                "a zeroed slot means the row was deleted".into()
+            },
+        });
+        if len == 0 {
             return Err(Error::SlotDead {
                 page_id: self.id(),
                 slot,
             });
         }
-        Ok(&self.data[s.offset as usize..s.offset as usize + s.len as usize])
+        Ok((offset, len))
     }
 
     /// Marks a tuple dead. Its bytes stay on the page until [`Page::compact`].
     /// Returns the slot as it was before deletion.
     pub fn delete(&mut self, slot: u16) -> Result<SlotInfo> {
-        let s = self.slot(slot).ok_or(Error::SlotOutOfRange {
-            page_id: self.id(),
+        self.delete_traced(slot, &mut Tracer::default())
+    }
+
+    /// [`Page::delete`], recording each primitive step in `t`.
+    pub fn delete_traced(&mut self, slot: u16, t: &mut Tracer) -> Result<SlotInfo> {
+        let (offset, len) = self.read_slot_traced(t, slot)?;
+        let base = HEADER_SIZE + slot as usize * SLOT_SIZE;
+        self.store_u16(t, &format!("slot[{slot}].offset = 0"), base, 0);
+        self.store_u16(t, &format!("slot[{slot}].len = 0"), base + 2, 0);
+        Ok(SlotInfo {
             slot,
-        })?;
-        if !s.live {
-            return Err(Error::SlotDead {
-                page_id: self.id(),
-                slot,
-            });
-        }
-        self.write_slot(slot, 0, 0);
-        Ok(s)
+            offset,
+            len,
+            live: true,
+        })
     }
 
     /// Byte ranges in the tuple area that no live slot points to.
@@ -372,17 +559,49 @@ impl Page {
 
     /// CRC32 of the whole page, with the checksum field itself counted as zeros.
     pub fn compute_checksum(&self) -> u32 {
-        let mut h = crc32fast::Hasher::new();
-        h.update(&self.data[..OFF_CHECKSUM]);
-        h.update(&[0u8; 4]);
-        h.update(&self.data[OFF_CHECKSUM + 4..]);
-        h.finalize()
+        self.compute_checksum_traced(&mut Tracer::default())
+    }
+
+    /// CRC32 of the page with the checksum field treated as zeros.
+    pub fn compute_checksum_traced(&self, t: &mut Tracer) -> u32 {
+        crc32(
+            &[
+                &self.data[..OFF_CHECKSUM],
+                &[0u8; 4],
+                &self.data[OFF_CHECKSUM + 4..],
+            ],
+            t,
+        )
+    }
+
+    /// Loads the checksum stored in the header.
+    pub fn load_checksum_traced(&self, t: &mut Tracer) -> u32 {
+        let v = self.stored_checksum();
+        t.op(|| MicroOp::Load {
+            reg: "stored".into(),
+            what: "header.checksum".into(),
+            addr: OFF_CHECKSUM as u16,
+            bytes: self.data[OFF_CHECKSUM..OFF_CHECKSUM + 4].to_vec(),
+            value: v as u64,
+        });
+        v
     }
 
     /// Recomputes the checksum and stores it in the header. Called right before a write.
     pub fn seal(&mut self) -> u32 {
-        let c = self.compute_checksum();
+        self.seal_traced(&mut Tracer::default())
+    }
+
+    /// [`Page::seal`], recording each primitive step in `t`.
+    pub fn seal_traced(&mut self, t: &mut Tracer) -> u32 {
+        let c = self.compute_checksum_traced(t);
         self.put_u32(OFF_CHECKSUM, c);
+        t.op(|| MicroOp::Store {
+            what: "header.checksum".into(),
+            addr: OFF_CHECKSUM as u16,
+            value: c as u64,
+            bytes: c.to_le_bytes().to_vec(),
+        });
         c
     }
 

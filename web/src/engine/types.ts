@@ -22,7 +22,20 @@ export type EngineEvent = { seq: number } & (
   | { type: "PageFull"; page_id: number; needed: number; free: number }
   | { type: "ChecksumFailed"; page_id: number; stored: number; computed: number }
   | { type: "PageCorrupted"; page_id: number; byte_offset: number }
+  | { type: "Cpu"; page_id: number; op: MicroOp }
 );
+
+/** One primitive step recorded by the engine (crates/engine/src/trace.rs). */
+export type MicroOp =
+  | { kind: "load"; reg: string; what: string; addr: number; bytes: number[]; value: number }
+  | { kind: "set"; reg: string; what: string; value: number }
+  | { kind: "alu"; op: "add" | "sub" | "mul" | "xor" | "and" | "shr" | "not"; a: number; b: number; result: number; dst: string; why: string }
+  | { kind: "branch"; test: string; a: number; b: number; taken: boolean; why: string }
+  | { kind: "store"; what: string; addr: number; value: number; bytes: number[] }
+  | { kind: "copy"; what: string; dst: number; len: number; bytes: number[] }
+  | { kind: "read_bytes"; what: string; src: number; len: number; bytes: number[] }
+  | { kind: "crc_step"; index: number; byte: number; crc_in: number; table_index: number; table_value: number; crc_out: number }
+  | { kind: "repeat"; what: string; count: number };
 
 export type EventType = EngineEvent["type"];
 
@@ -144,6 +157,39 @@ export function describeEvent(e: EngineEvent): string {
       return `CHECKSUM FAILED on page ${e.page_id}: stored ${hex32(e.stored)} ≠ ${hex32(e.computed)}`;
     case "PageCorrupted":
       return `bits flipped in byte ${e.byte_offset} of page ${e.page_id}`;
+    case "Cpu":
+      return describeOp(e.op);
+  }
+}
+
+export const hex8 = (n: number) => n.toString(16).padStart(2, "0").toUpperCase();
+export const hexBytes = (b: number[]) => b.map(hex8).join(" ");
+const big = (n: number) => (n > 0xffff ? `0x${hex32(n).toUpperCase()}` : String(n));
+const ALU_SYM = { add: "+", sub: "−", mul: "×", xor: "XOR", and: "AND", shr: ">>", not: "NOT" } as const;
+
+/** Plain-language description of one CPU-level step. */
+export function describeOp(op: MicroOp): string {
+  switch (op.kind) {
+    case "set":
+      return `${op.reg} ← ${big(op.value)}  (${op.what})`;
+    case "load":
+      return `load ${op.what} from address ${op.addr}: bytes [${hexBytes(op.bytes)}] → ${op.reg} = ${big(op.value)}`;
+    case "alu":
+      return op.op === "not"
+        ? `${op.dst} = NOT ${big(op.a)} = ${big(op.result)}  (${op.why})`
+        : `${op.dst} = ${big(op.a)} ${ALU_SYM[op.op]} ${big(op.b)} = ${big(op.result)}  (${op.why})`;
+    case "branch":
+      return `test ${op.test}: ${big(op.a)} vs ${big(op.b)} → ${op.taken ? "yes" : "no"}, ${op.why}`;
+    case "store":
+      return `store ${big(op.value)} into ${op.what} at address ${op.addr} as bytes [${hexBytes(op.bytes)}] (low byte first)`;
+    case "copy":
+      return `copy ${op.len} bytes of ${op.what} into memory at address ${op.dst}`;
+    case "read_bytes":
+      return `read ${op.len} bytes (${op.what}) from address ${op.src}`;
+    case "crc_step":
+      return `CRC round ${op.index}: byte 0x${hex8(op.byte)} → index (crc XOR byte) AND 0xFF = ${op.table_index} → crc = TABLE[${op.table_index}] XOR (crc >> 8) = 0x${hex32(op.crc_out).toUpperCase()}`;
+    case "repeat":
+      return `… the same round repeats ${op.count.toLocaleString()} more times (${op.what})`;
   }
 }
 

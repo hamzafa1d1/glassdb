@@ -9,10 +9,12 @@ use crate::error::{Error, Result};
 use crate::events::{Event, EventLog};
 use crate::page::{Page, PageId, PAGE_SIZE};
 use crate::storage::Storage;
+use crate::trace::{MicroOp, Tracer};
 
 pub struct DiskManager<S: Storage> {
     storage: S,
     pub(crate) events: EventLog,
+    pub(crate) tracer: Tracer,
 }
 
 impl<S: Storage> DiskManager<S> {
@@ -20,6 +22,7 @@ impl<S: Storage> DiskManager<S> {
         DiskManager {
             storage,
             events: EventLog::default(),
+            tracer: Tracer::default(),
         }
     }
 
@@ -44,13 +47,26 @@ impl<S: Storage> DiskManager<S> {
     pub fn read(&mut self, id: PageId) -> Result<Page> {
         let bytes = self.read_raw(id)?;
         let page = Page::from_bytes(id, &bytes)?;
-        let computed = page.compute_checksum();
-        let ok = computed == page.stored_checksum();
+        let computed = page.compute_checksum_traced(&mut self.tracer);
+        let stored = page.load_checksum_traced(&mut self.tracer);
+        let ok = computed == stored;
+        self.tracer.op(|| MicroOp::Branch {
+            test: "stored == computed".into(),
+            a: stored as u64,
+            b: computed as u64,
+            taken: ok,
+            why: if ok {
+                "the page is intact".into()
+            } else {
+                "the bytes changed since the checksum was written".into()
+            },
+        });
         self.events.emit(Event::PageRead {
             page_id: id,
             checksum: computed,
             checksum_ok: ok,
         });
+        self.flush_ops(id);
         if !ok {
             self.events.emit(Event::ChecksumFailed {
                 page_id: id,
@@ -68,13 +84,21 @@ impl<S: Storage> DiskManager<S> {
 
     /// Seals (checksums) a page and writes it.
     pub fn write(&mut self, page: &mut Page) -> Result<()> {
-        let checksum = page.seal();
+        let checksum = page.seal_traced(&mut self.tracer);
+        self.flush_ops(page.id());
         self.storage.write_page(page.id(), page.as_bytes())?;
         self.events.emit(Event::PageWritten {
             page_id: page.id(),
             checksum,
         });
         Ok(())
+    }
+
+    /// Turns recorded micro-ops into events.
+    pub(crate) fn flush_ops(&mut self, page_id: PageId) {
+        for op in self.tracer.drain() {
+            self.events.emit(Event::Cpu { page_id, op });
+        }
     }
 
     /// Raw bytes of a page, with no validation and no event. Used by the inspector.

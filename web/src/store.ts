@@ -1,11 +1,23 @@
 import { create } from "zustand";
 
 import { DbClient } from "./engine/client";
-import { describeOutput, type DbSnapshot, type EngineEvent, type PageDetail } from "./engine/types";
+import { describeEvent, describeOutput, type DbSnapshot, type EngineEvent, type MicroOp, type PageDetail } from "./engine/types";
 import { applyEvent, diff, fromSnapshot, type Pages } from "./model/visual";
+import { focusPage, type Focus } from "./nav";
 
 export type ConsoleLine = { kind: "in" | "out" | "err" | "info"; text: string };
 export type ScaleMode = "magnified" | "true";
+
+/** One step of a CPU-level trace: a micro-op, or a marker for a higher-level event. */
+export type TraceStep =
+  | { kind: "op"; pageId: number; op: MicroOp }
+  | { kind: "mark"; pageId: number | null; text: string; event: EngineEvent["type"] };
+
+export interface Trace {
+  command: string;
+  ok: boolean;
+  steps: TraceStep[];
+}
 
 interface State {
   client: DbClient | null;
@@ -14,48 +26,78 @@ interface State {
   storageNote: string;
   persist: boolean;
 
+  /** Where the user is on the zoom ladder. */
+  focus: Focus;
+  /** Raw bytes of the focused page, read from storage. */
+  detail: PageDetail | null;
+
   /** The model the scene draws. Changes only when an event is played. */
   pages: Pages;
-
-  /** Events reported by the engine, waiting to be shown. */
+  /** High-level events waiting to be shown (CPU steps are kept in traces instead). */
   queue: EngineEvent[];
-  /** The event being shown right now, and when it started (ms, performance.now()). */
   current: EngineEvent | null;
   currentAt: number;
-  /** Events already shown, newest last. */
   history: EngineEvent[];
   playing: boolean;
-  /** Milliseconds per event. */
   speedMs: number;
 
-  /** Ground truth read from storage after the latest command; checked once the queue drains. */
   pendingSnapshot: DbSnapshot | null;
   drift: string[];
 
-  consoleLines: ConsoleLine[];
-  busy: boolean;
+  /** CPU traces: the latest traced command, and the insert that wrote each row. */
+  lastTrace: Trace | null;
+  rowTraces: Record<string, Trace>;
+  /** Which trace the CPU level is showing, and the current step in it. */
+  cpuTrace: Trace | null;
+  cpuStep: number;
 
-  selected: { pageId: number; slot: number | null } | null;
-  detail: PageDetail | null;
+  consoleLines: ConsoleLine[];
+  lastResult: ConsoleLine | null;
+  busy: boolean;
   scaleMode: ScaleMode;
-  showIntro: boolean;
+  showLog: boolean;
 
   boot: (persist: boolean) => Promise<void>;
   run: (command: string) => Promise<void>;
+  go: (focus: Focus) => void;
   step: () => void;
   skip: () => void;
   reconcile: () => void;
   setPlaying: (p: boolean) => void;
   setSpeed: (ms: number) => void;
-  select: (pageId: number | null, slot?: number | null) => void;
   refreshDetail: () => Promise<void>;
-  setScaleMode: (m: ScaleMode) => void;
-  setShowIntro: (v: boolean) => void;
+  setCpu: (trace: Trace | null, step?: number) => void;
+  setCpuStep: (step: number) => void;
+  setShowLog: (v: boolean) => void;
   print: (line: ConsoleLine) => void;
 }
 
 const MAX_HISTORY = 400;
 const MAX_CONSOLE = 300;
+export const rowKey = (pageId: number, slot: number) => `${pageId}:${slot}`;
+
+const MARKED: EngineEvent["type"][] = [
+  "PageRead",
+  "PageWritten",
+  "PageAllocated",
+  "TupleWritten",
+  "TupleDeleted",
+  "SlotAllocated",
+  "PageFull",
+  "ChecksumFailed",
+];
+
+/** Turns a command's events into a CPU trace, or null if nothing was traced. */
+function toTrace(command: string, ok: boolean, events: EngineEvent[]): Trace | null {
+  if (!events.some((e) => e.type === "Cpu")) return null;
+  const steps: TraceStep[] = [];
+  for (const e of events) {
+    if (e.type === "Cpu") steps.push({ kind: "op", pageId: e.page_id, op: e.op });
+    else if (MARKED.includes(e.type))
+      steps.push({ kind: "mark", pageId: "page_id" in e ? e.page_id : null, text: describeEvent(e), event: e.type });
+  }
+  return { command, ok, steps };
+}
 
 export const useDb = create<State>((set, get) => ({
   client: null,
@@ -63,21 +105,26 @@ export const useDb = create<State>((set, get) => ({
   storage: "…",
   storageNote: "",
   persist: true,
+  focus: { level: "db" },
+  detail: null,
   pages: {},
   queue: [],
   current: null,
   currentAt: 0,
   history: [],
   playing: true,
-  speedMs: 450,
+  speedMs: 300,
   pendingSnapshot: null,
   drift: [],
-  consoleLines: [{ kind: "info", text: "GlassDB phase 1 · type `help`, or try `insert hello`" }],
+  lastTrace: null,
+  rowTraces: {},
+  cpuTrace: null,
+  cpuStep: 0,
+  consoleLines: [],
+  lastResult: null,
   busy: false,
-  selected: null,
-  detail: null,
   scaleMode: "magnified",
-  showIntro: true,
+  showLog: false,
 
   print: (line) => set((s) => ({ consoleLines: [...s.consoleLines, line].slice(-MAX_CONSOLE) })),
 
@@ -96,16 +143,18 @@ export const useDb = create<State>((set, get) => ({
         current: null,
         pendingSnapshot: null,
         drift: [],
+        focus: { level: "db" },
+        rowTraces: {},
+        lastTrace: null,
+        cpuTrace: null,
       });
       if (note) get().print({ kind: "info", text: note });
-      const n = snap.pages.length;
-      get().print({
-        kind: "info",
-        text: `storage: ${storage}${n ? ` · ${n} page(s) loaded from a previous session` : ""}`,
-      });
+      get().print({ kind: "info", text: `storage: ${storage} · ${snap.pages.length} page(s)` });
     } catch (err) {
       set({ ready: false, storage: "error" });
-      get().print({ kind: "err", text: `could not start the engine: ${String(err)}` });
+      const line: ConsoleLine = { kind: "err", text: `could not start the engine: ${String(err)}` };
+      get().print(line);
+      set({ lastResult: line });
     }
   },
 
@@ -117,14 +166,42 @@ export const useDb = create<State>((set, get) => ({
     set({ busy: true });
     try {
       const resp = await client.execute(cmd);
-      get().print(resp.ok ? { kind: "out", text: describeOutput(resp.output) } : { kind: "err", text: resp.error ?? "error" });
+      const line: ConsoleLine = resp.ok
+        ? { kind: "out", text: describeOutput(resp.output) }
+        : { kind: "err", text: resp.error ?? "error" };
+      get().print(line);
       const snap = await client.snapshot();
-      set((s) => ({ queue: [...s.queue, ...resp.events], pendingSnapshot: snap }));
+      const trace = toTrace(cmd, resp.ok, resp.events);
+      const rowTraces = { ...get().rowTraces };
+      if (trace && resp.output.kind === "Inserted") rowTraces[rowKey(resp.output.page_id, resp.output.slot)] = trace;
+      if (/^\s*reset\b/i.test(cmd)) for (const k of Object.keys(rowTraces)) delete rowTraces[k];
+      set((s) => ({
+        queue: [...s.queue, ...resp.events.filter((e) => e.type !== "Cpu")],
+        pendingSnapshot: snap,
+        lastResult: line,
+        rowTraces,
+        lastTrace: trace ?? s.lastTrace,
+        // At the CPU level, a traced command replaces what is shown.
+        ...(trace && s.focus.level === "cpu" ? { cpuTrace: trace, cpuStep: 0 } : {}),
+      }));
     } catch (err) {
-      get().print({ kind: "err", text: String(err) });
+      const line: ConsoleLine = { kind: "err", text: String(err) };
+      get().print(line);
+      set({ lastResult: line });
     } finally {
       set({ busy: false });
     }
+  },
+
+  go: (focus) => {
+    const prevPage = focusPage(get().focus);
+    set({ focus });
+    if (focus.level === "cpu" && !get().cpuTrace) {
+      const own = focus.slot !== null ? get().rowTraces[rowKey(focus.pageId, focus.slot)] : undefined;
+      set({ cpuTrace: own ?? get().lastTrace ?? null, cpuStep: 0 });
+    }
+    if (focus.level !== "cpu") set({ cpuTrace: null, cpuStep: 0 });
+    if (focusPage(focus) !== prevPage || !get().detail) void get().refreshDetail();
   },
 
   step: () => {
@@ -146,11 +223,10 @@ export const useDb = create<State>((set, get) => ({
     if (queue.length === 0) return;
     let pages = get().pages;
     for (const ev of queue) pages = applyEvent(pages, ev);
-    const last = queue[queue.length - 1];
     set((s) => ({
       queue: [],
       pages,
-      current: last,
+      current: null,
       currentAt: performance.now(),
       history: [...s.history, ...queue].slice(-MAX_HISTORY),
     }));
@@ -162,32 +238,36 @@ export const useDb = create<State>((set, get) => ({
     if (!snap || get().queue.length > 0) return;
     const problems = diff(get().pages, snap);
     if (problems.length) console.warn("[glassdb] UI drift", problems);
-    set({ pages: fromSnapshot(snap), pendingSnapshot: null, drift: problems, storage: snap.storage });
+    const pages = fromSnapshot(snap);
+    set({ pages, pendingSnapshot: null, drift: problems, storage: snap.storage });
+    // If the focused page or row no longer exists (reset, delete), step back up.
+    const f = get().focus;
+    if ("pageId" in f && !(f.pageId in pages)) set({ focus: { level: "disk" } });
     void get().refreshDetail();
   },
 
   setPlaying: (playing) => set({ playing }),
   setSpeed: (speedMs) => set({ speedMs }),
 
-  select: (pageId, slot = null) => {
-    set({ selected: pageId === null ? null : { pageId, slot }, detail: pageId === null ? null : get().detail });
-    void get().refreshDetail();
-  },
-
   refreshDetail: async () => {
-    const { client, selected } = get();
-    if (!client || !selected) return;
-    if (!(selected.pageId in get().pages)) {
-      set({ selected: null, detail: null });
+    const { client, focus } = get();
+    const pageId = focusPage(focus);
+    if (!client || pageId === null || !(pageId in get().pages)) {
+      set({ detail: null });
       return;
     }
     try {
-      set({ detail: await client.inspect(selected.pageId) });
+      const detail = await client.inspect(pageId);
+      if (focusPage(get().focus) === pageId) set({ detail });
     } catch {
       set({ detail: null });
     }
   },
 
-  setScaleMode: (scaleMode) => set({ scaleMode }),
-  setShowIntro: (showIntro) => set({ showIntro }),
+  setCpu: (cpuTrace, cpuStep = 0) => set({ cpuTrace, cpuStep }),
+  setCpuStep: (cpuStep) => {
+    const n = get().cpuTrace?.steps.length ?? 0;
+    set({ cpuStep: Math.max(0, Math.min(cpuStep, n - 1)) });
+  },
+  setShowLog: (showLog) => set({ showLog }),
 }));

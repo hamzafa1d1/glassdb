@@ -77,12 +77,15 @@ pub struct Response {
 
 pub struct Database<S: Storage> {
     disk: DiskManager<S>,
+    /// Page touched by the running command, so its trace can be flushed on error.
+    last_page: Option<PageId>,
 }
 
 impl<S: Storage> Database<S> {
     pub fn new(storage: S) -> Self {
         Database {
             disk: DiskManager::new(storage),
+            last_page: None,
         }
     }
 
@@ -92,7 +95,19 @@ impl<S: Storage> Database<S> {
         self.disk.events.emit(Event::CommandStarted {
             command: command.clone(),
         });
+        // CPU-level tracing only for single-row commands (see `trace`).
+        let word = split_word(&command).0.to_ascii_lowercase();
+        let traced = matches!(
+            word.as_str(),
+            "insert" | "ins" | "get" | "delete" | "del" | "verify"
+        );
+        self.disk.tracer.set_enabled(traced);
         let result = self.dispatch(&command);
+        if let Some(id) = self.last_page {
+            self.disk.flush_ops(id); // ops recorded before an error
+        }
+        self.disk.tracer.set_enabled(false);
+        self.last_page = None;
         let ok = result.is_ok();
         self.disk.events.emit(Event::CommandFinished { ok });
         let (output, error) = match result {
@@ -153,7 +168,9 @@ impl<S: Storage> Database<S> {
             "get" => {
                 let (page_id, slot) = page_and_slot(rest)?;
                 let page = self.disk.read(page_id)?;
-                let bytes = page.get(slot)?;
+                self.last_page = Some(page_id);
+                let bytes = page.get_traced(slot, &mut self.disk.tracer)?;
+                self.disk.flush_ops(page_id);
                 Ok(Output::Tuple {
                     page_id,
                     slot,
@@ -164,7 +181,9 @@ impl<S: Storage> Database<S> {
             "delete" | "del" => {
                 let (page_id, slot) = page_and_slot(rest)?;
                 let mut page = self.disk.read(page_id)?;
-                let old = page.delete(slot)?;
+                self.last_page = Some(page_id);
+                let old = page.delete_traced(slot, &mut self.disk.tracer)?;
+                self.disk.flush_ops(page_id);
                 self.disk.events.emit(Event::TupleDeleted {
                     page_id,
                     slot,
@@ -289,7 +308,10 @@ impl<S: Storage> Database<S> {
             }
         };
         let page_id = page.id();
-        let info = page.insert(tuple).inspect_err(|e| {
+        self.last_page = Some(page_id);
+        let info = page.insert_traced(tuple, &mut self.disk.tracer);
+        self.disk.flush_ops(page_id);
+        let info = info.inspect_err(|e| {
             if let Error::PageFull { needed, free, .. } = e {
                 self.disk.events.emit(Event::PageFull {
                     page_id,
@@ -532,5 +554,65 @@ mod tests {
         let json = serde_json::to_string(&r).unwrap();
         assert!(json.contains("\"type\":\"TupleWritten\""));
         assert!(json.contains("\"kind\":\"Inserted\""));
+    }
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+    use crate::storage::MemStorage;
+    use crate::trace::MicroOp;
+
+    fn ops(r: &Response) -> Vec<MicroOp> {
+        r.events
+            .iter()
+            .filter_map(|l| match &l.event {
+                Event::Cpu { op, .. } => Some(op.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn insert_trace_matches_what_happened() {
+        let mut db = Database::new(MemStorage::new());
+        db.execute("insert first");
+        let r = db.execute("insert hello");
+        let Output::Inserted { offset, slot, .. } = r.output else {
+            panic!("{:?}", r.output)
+        };
+        let ops = ops(&r);
+        assert!(ops.iter().any(|o| matches!(o,
+            MicroOp::Copy { dst, bytes, .. } if *dst == offset && bytes == b"hello")));
+        let slot_store = format!("slot[{slot}].offset");
+        assert!(ops.iter().any(|o| matches!(o,
+            MicroOp::Store { what, value, bytes, .. }
+                if *what == slot_store && *value == offset as u64 && *bytes == offset.to_le_bytes())));
+        // Read verifies the checksum, write recomputes it.
+        let crc_runs = ops
+            .iter()
+            .filter(|o| matches!(o, MicroOp::Repeat { .. }))
+            .count();
+        assert_eq!(crc_runs, 2);
+    }
+
+    #[test]
+    fn get_and_delete_are_traced_but_fill_is_not() {
+        let mut db = Database::new(MemStorage::new());
+        assert!(ops(&db.execute("fill 50")).is_empty());
+        let r = db.execute("get 0 3");
+        assert!(ops(&r)
+            .iter()
+            .any(|o| matches!(o, MicroOp::ReadBytes { len, .. } if *len > 0)));
+        let r = db.execute("delete 0 3");
+        assert!(ops(&r).iter().any(
+            |o| matches!(o, MicroOp::Store { what, value: 0, .. } if what == "slot[3].len = 0")
+        ));
+        // A failing command still shows the steps that led to the failure.
+        let r = db.execute("get 0 3");
+        assert!(!r.ok);
+        assert!(ops(&r).iter().any(
+            |o| matches!(o, MicroOp::Branch { test, taken: false, .. } if test == "len != 0")
+        ));
     }
 }

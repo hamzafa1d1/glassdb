@@ -28,6 +28,14 @@ the Postgres wire protocol server.
 | ⬜ | 11. Wire protocol | `pgwire` server (native build) | Network gate, packets arriving | Connect real `psql` |
 | ⬜ | 12. Tours & publish | Scripted walkthroughs | "Life of a SELECT", "Life of a crash" | Demo video, one post per phase |
 
+## UI: the zoom ladder
+
+Every phase plugs into the same ladder: Database → Disk → Page → Row → Bytes →
+Bits → CPU. Each level shows only its own controls; deeper levels remove one
+abstraction at a time. New phases add rungs (for example Buffer pool between
+Database and Disk in phase 2, Index next to Page in phase 7) and new traced
+operations at the CPU level.
+
 ## Phase 1 notes
 
 * Page layout (24-byte header): page id, LSN (unused until Phase 9), CRC32

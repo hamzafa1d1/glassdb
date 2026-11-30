@@ -8,6 +8,26 @@ slots, garbage being compacted, checksums catching corruption.
 The engine is compiled to WebAssembly and runs inside your browser, so the live
 demo needs no server at all.
 
+## Zoom in, one abstraction at a time
+
+The UI is a zoom ladder. You start with one object and click to go deeper;
+each level removes one abstraction (Esc or ↑ goes back up):
+
+| Level | What you see |
+|---|---|
+| **Database** | One box you send commands to |
+| **Disk** | The file: a row of 8 KB pages, flashing on every read and write |
+| **Page** | Header, slot array growing down, free space, rows growing up |
+| **Row** | The slot entry `(offset, len)` pointing at the row's bytes |
+| **Bytes** | Every byte in hex; 2-byte numbers stored low byte first |
+| **Bits** | One byte as 8 bits with their place values |
+| **CPU** | The engine's real steps: registers, ALU, memory. Step through an `insert` and watch `upper − len` become the row's offset, then get split into two bytes and stored |
+
+The CPU level shows primitive operations recorded by the Rust code as it runs
+(`crates/engine/src/trace.rs`), including CRC32 rounds from the engine's own
+checksum implementation. Tracing is on for single-row commands (`insert`, `get`,
+`delete`, `verify`) and off for bulk ones like `fill`.
+
 **▶ Live demo: https://hamzafa1d1.github.io/glassdb/**
 
 > **Status:** Phase 1 of 12 (pages and disk). See the [roadmap](docs/PLAN.md).
@@ -68,7 +88,7 @@ pages                 list pages
 help                  everything else
 ```
 
-Click any page to inspect its header, slot array and raw bytes.
+Click a page, then a row, then a byte, then "CPU: the step that wrote this byte".
 
 Native shell:
 

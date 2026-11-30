@@ -20,6 +20,7 @@ pub mod events;
 pub mod page;
 pub mod snapshot;
 pub mod storage;
+pub mod trace;
 
 pub use db::{Database, Output, Response, HELP};
 pub use error::{Error, Result};

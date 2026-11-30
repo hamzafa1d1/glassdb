@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 use crate::page::PageId;
+use crate::trace::MicroOp;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type")]
@@ -88,6 +89,11 @@ pub enum Event {
     },
     /// A byte was flipped on disk on purpose (the `corrupt` command), bypassing the checksum.
     PageCorrupted { page_id: PageId, byte_offset: u16 },
+
+    // ---- CPU level ----
+    /// One primitive step (load, ALU, store, copy, CRC round...) on a page.
+    /// Only recorded for single-row commands; see [`crate::trace`].
+    Cpu { page_id: PageId, op: MicroOp },
 }
 
 /// An event with its position in the global sequence.

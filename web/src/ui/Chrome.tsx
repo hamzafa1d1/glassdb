@@ -1,0 +1,235 @@
+// The thin layer of UI around the 3D view: breadcrumb, command bar,
+// playback controls, settings, and an optional log drawer.
+
+import { useEffect, useRef, useState } from "react";
+
+import { describeEvent } from "../engine/types";
+import { LEVEL_NAME, LEVELS, parent, trail, type Focus } from "../nav";
+import { useDb } from "../store";
+
+export function Breadcrumb() {
+  const focus = useDb((s) => s.focus);
+  const go = useDb((s) => s.go);
+  const crumbs = trail(focus);
+  const depth = LEVELS.indexOf(focus.level);
+  const up = parent(focus);
+  return (
+    <nav className="crumbs">
+      {up && (
+        <button className="up" onClick={() => go(up)} title="Up one level (Esc)">
+          ↑
+        </button>
+      )}
+      {crumbs.map((c, i) => (
+        <span key={i}>
+          {i > 0 && <i>›</i>}
+          {i === crumbs.length - 1 ? <b>{c.label}</b> : <button onClick={() => go(c.focus)}>{c.label}</button>}
+        </span>
+      ))}
+      <span className="depth" title="How deep you are">
+        {LEVELS.map((l, i) => (
+          <em key={l} className={i <= depth ? "on" : ""} title={LEVEL_NAME[l]} />
+        ))}
+      </span>
+    </nav>
+  );
+}
+
+function suggestions(f: Focus): string[] {
+  switch (f.level) {
+    case "db":
+    case "disk":
+      return ["insert hello", "fill 400", "pages"];
+    case "page":
+      return ["insert hello", `compact ${f.pageId}`, `verify ${f.pageId}`, `corrupt ${f.pageId}`];
+    case "row":
+      return [`get ${f.pageId} ${f.slot}`, `delete ${f.pageId} ${f.slot}`];
+    case "bytes":
+    case "bit":
+      return f.slot !== null ? [`get ${f.pageId} ${f.slot}`] : [`verify ${f.pageId}`];
+    case "cpu":
+      return f.slot !== null ? [`get ${f.pageId} ${f.slot}`, "insert hi", `verify ${f.pageId}`] : ["insert hi", `verify ${f.pageId}`];
+  }
+}
+
+export function CommandBar() {
+  const run = useDb((s) => s.run);
+  const ready = useDb((s) => s.ready);
+  const busy = useDb((s) => s.busy);
+  const focus = useDb((s) => s.focus);
+  const result = useDb((s) => s.lastResult);
+  const [text, setText] = useState("");
+  const [past, setPast] = useState<string[]>([]);
+  const [idx, setIdx] = useState(-1);
+  const input = useRef<HTMLInputElement>(null);
+
+  const submit = (cmd: string) => {
+    if (!cmd.trim() || busy) return;
+    void run(cmd);
+    setPast((p) => [cmd, ...p.filter((x) => x !== cmd)].slice(0, 50));
+    setIdx(-1);
+    setText("");
+  };
+
+  return (
+    <div className="commandbar">
+      {result && <div className={`result ${result.kind}`}>{result.text}</div>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit(text);
+        }}
+      >
+        <span className="prompt">›</span>
+        <input
+          ref={input}
+          value={text}
+          disabled={!ready}
+          placeholder={ready ? "type a command, e.g. insert hello   (help for all)" : "starting the engine…"}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp" && past.length) {
+              const i = Math.min(idx + 1, past.length - 1);
+              setIdx(i);
+              setText(past[i]);
+              e.preventDefault();
+            } else if (e.key === "ArrowDown") {
+              const i = Math.max(idx - 1, -1);
+              setIdx(i);
+              setText(i < 0 ? "" : past[i]);
+              e.preventDefault();
+            } else if (e.key === "Escape") {
+              input.current?.blur();
+            }
+          }}
+        />
+        {suggestions(focus).map((s) => (
+          <button type="button" key={s} className="chip" disabled={!ready || busy} onClick={() => submit(s)}>
+            {s}
+          </button>
+        ))}
+      </form>
+    </div>
+  );
+}
+
+const SPEEDS = [
+  { label: "slow", ms: 900 },
+  { label: "1×", ms: 300 },
+  { label: "fast", ms: 40 },
+];
+
+export function PlaybackPill() {
+  const queue = useDb((s) => s.queue.length);
+  const current = useDb((s) => s.current);
+  const playing = useDb((s) => s.playing);
+  const setPlaying = useDb((s) => s.setPlaying);
+  const step = useDb((s) => s.step);
+  const skip = useDb((s) => s.skip);
+  const speedMs = useDb((s) => s.speedMs);
+  const setSpeed = useDb((s) => s.setSpeed);
+  if (queue === 0 && playing) return null;
+  return (
+    <div className="pill">
+      <button onClick={() => setPlaying(!playing)} title={playing ? "Pause" : "Play"}>
+        {playing ? "❚❚" : "▶"}
+      </button>
+      <button onClick={step} disabled={!queue} title="Next event">
+        step
+      </button>
+      <span className="now">{current ? describeEvent(current) : "paused"}</span>
+      <span className="left">{queue} left</span>
+      {SPEEDS.map((s) => (
+        <button key={s.label} className={speedMs === s.ms ? "on" : ""} onClick={() => setSpeed(s.ms)}>
+          {s.label}
+        </button>
+      ))}
+      <button onClick={skip} disabled={!queue} title="Show the end result now">
+        skip ⏭
+      </button>
+    </div>
+  );
+}
+
+export function Settings() {
+  const [open, setOpen] = useState(false);
+  const storage = useDb((s) => s.storage);
+  const persist = useDb((s) => s.persist);
+  const boot = useDb((s) => s.boot);
+  const run = useDb((s) => s.run);
+  const scaleMode = useDb((s) => s.scaleMode);
+  const showLog = useDb((s) => s.showLog);
+  const setShowLog = useDb((s) => s.setShowLog);
+  return (
+    <div className="settings">
+      <button className="log-toggle" onClick={() => setShowLog(!showLog)} title="Command and event log">
+        log
+      </button>
+      <button onClick={() => setOpen(!open)} title="Settings">
+        ⋯
+      </button>
+      {open && (
+        <div className="menu" onMouseLeave={() => setOpen(false)}>
+          <div className="muted">
+            storage: <b>{storage === "opfs" ? "saved in this browser (OPFS)" : storage}</b>
+          </div>
+          <label>
+            <input type="checkbox" checked={persist} onChange={(e) => void boot(e.target.checked)} /> keep data between visits
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={scaleMode === "true"}
+              onChange={(e) => useDb.setState({ scaleMode: e.target.checked ? "true" : "magnified" })}
+            />{" "}
+            true byte scale (tiny rows become hairlines)
+          </label>
+          <button className="danger" onClick={() => confirm("Delete every page?") && void run("reset")}>
+            reset database
+          </button>
+          <a href="https://github.com/hamzafa1d1/glassdb" target="_blank" rel="noreferrer">
+            source on GitHub
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LogDrawer() {
+  const show = useDb((s) => s.showLog);
+  const lines = useDb((s) => s.consoleLines);
+  const history = useDb((s) => s.history);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [lines.length, show]);
+  if (!show) return null;
+  return (
+    <aside className="drawer">
+      <section>
+        <h3>commands</h3>
+        <div className="scroll">
+          {lines.map((l, i) => (
+            <pre key={i} className={`line ${l.kind}`}>
+              {l.kind === "in" ? "› " : ""}
+              {l.text}
+            </pre>
+          ))}
+          <div ref={end} />
+        </div>
+      </section>
+      <section>
+        <h3>engine events</h3>
+        <ol className="scroll events">
+          {history
+            .slice(-150)
+            .reverse()
+            .map((e) => (
+              <li key={e.seq} className={`t-${e.type}`}>
+                <span className="seq">#{e.seq}</span> {describeEvent(e)}
+              </li>
+            ))}
+        </ol>
+      </section>
+    </aside>
+  );
+}
