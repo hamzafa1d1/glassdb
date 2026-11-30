@@ -84,7 +84,8 @@ mod tests {
             let mut db = Database::new(FileStorage::open(&path).unwrap());
             assert!(db.execute("fill 600").ok);
             assert!(db.execute("delete 0 1").ok);
-            db.sync().unwrap();
+            // Changes live in the buffer pool until flushed.
+            db.flush_quietly().unwrap();
         }
         {
             let mut db = Database::new(FileStorage::open(&path).unwrap());
