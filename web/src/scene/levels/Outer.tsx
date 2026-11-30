@@ -8,7 +8,7 @@ import type { Mesh, MeshStandardMaterial } from "three";
 import { slotCount, type VPage } from "../../model/visual";
 import { useDb } from "../../store";
 import { useAnchor } from "../../guide/anchors";
-import { FLASH, GlowBox, Label, useFlash, useHover } from "../common";
+import { FLASH, GlowBox, isTouch, Label, useFlash, useHover } from "../common";
 
 const PAGE_CAPACITY = 8192 - 24;
 
@@ -41,7 +41,7 @@ const usedPct = (p: VPage) => Math.round((1 - p.freeSpace / PAGE_CAPACITY) * 100
 export function DbLevel() {
   const pages = useDb((s) => s.pages);
   const go = useDb((s) => s.go);
-  const { hovered, bind } = useHover("db");
+  const { hovered, bind, explain } = useHover("db");
   const box = useRef<Mesh>(null);
   useAnchor("db", box);
   const list = Object.values(pages);
@@ -56,6 +56,7 @@ export function DbLevel() {
         {...bind}
         onClick={(e) => {
           e.stopPropagation();
+          if (explain(e)) return;
           document.body.style.cursor = "";
           go({ level: "pool" });
         }}
@@ -75,7 +76,7 @@ export function DbLevel() {
         </span>
       </Label>
       <Label position={[0, -0.45, 0]} className="label3d hint">
-        an engine (top), a memory cache and its pages (bottom) · click to open
+        an engine (top), a memory cache and its pages (bottom) · {isTouch() ? "tap twice" : "click"} to open
       </Label>
     </group>
   );
@@ -91,7 +92,7 @@ const BOX_D = 0.6;
 function PageBox({ page, x }: { page: VPage; x: number }) {
   const go = useDb((s) => s.go);
   const flash = useFlash(page.pageId);
-  const { hovered, bind } = useHover("page", `page ${page.pageId}: ${usedPct(page)}% used, starts at byte ${page.pageId * 8192} of the file`);
+  const { hovered, bind, explain } = useHover("page", `page ${page.pageId}: ${usedPct(page)}% used, starts at byte ${page.pageId * 8192} of the file`);
   const pct = usedPct(page);
   const fillH = Math.max((pct / 100) * (BOX_H - 0.2), 0.02);
   const broken = !page.checksumOk || !page.valid;
@@ -109,6 +110,7 @@ function PageBox({ page, x }: { page: VPage; x: number }) {
         {...bind}
         onClick={(e) => {
           e.stopPropagation();
+          if (explain(e)) return;
           document.body.style.cursor = "";
           go({ level: "page", pageId: page.pageId });
         }}

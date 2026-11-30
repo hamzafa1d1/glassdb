@@ -134,7 +134,8 @@ export function RowLevel({ pageId, slot }: { pageId: number; slot: number }) {
 
 const CELL = 0.5;
 const GAP = 0.08;
-const PER_ROW = 16;
+// Phones get 8 bytes per row so each cube stays big enough to read and tap.
+const PER_ROW = window.matchMedia("(max-width: 700px)").matches ? 8 : 16;
 const MAX_ROW_BYTES = 96;
 
 function ByteCell({
@@ -236,7 +237,7 @@ export function BytesLevel({ pageId, slot }: { pageId: number; slot: number | nu
   if (!s) return <Loading />;
   const base = HEADER_SIZE + slot * SLOT_SIZE;
   const n = Math.min(s.len, MAX_ROW_BYTES);
-  const caps = ["offset·lo", "offset·hi", "len·lo", "len·hi"];
+  const caps = ["off·lo", "off·hi", "len·lo", "len·hi"];
   return (
     <group>
       <Label position={[0, 2.35, 0]} className="label3d dim">

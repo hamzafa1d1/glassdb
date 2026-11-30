@@ -11,6 +11,7 @@ import { slotCount, type VPage } from "../model/visual";
 import { useAnchor } from "../guide/anchors";
 import type { TopicId } from "../guide/topics";
 import { useDb } from "../store";
+import { tapToExplain } from "./common";
 import { depthOfByte, layoutPage, PAGE_D, PAGE_H, PAGE_W, slotColor, type Band, type TupleBand } from "./layout";
 
 const yOf = (d: number) => PAGE_H - d;
@@ -69,7 +70,15 @@ function AnimatedBand({
       ref={ref}
       position={[0, targetY, 0]}
       scale={[1, targetH, 1]}
-      onClick={onClick}
+      onClick={
+        onClick || topic
+          ? (e) => {
+              e.stopPropagation();
+              if (tapToExplain(e, topic, detail)) return;
+              onClick?.(e);
+            }
+          : undefined
+      }
       onPointerOver={
         onHover || topic
           ? (e) => {

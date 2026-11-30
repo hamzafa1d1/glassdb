@@ -14,8 +14,12 @@ export function Breadcrumb() {
   const crumbs = trail(focus);
   const depth = LEVELS.indexOf(focus.level);
   const up = parent(focus);
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (nav.current) nav.current.scrollLeft = nav.current.scrollWidth;
+  }, [focus]);
   return (
-    <nav className="crumbs">
+    <nav className="crumbs" ref={nav}>
       {up && (
         <button className="up" onClick={() => go(up)} title="Up one level (Esc)">
           ↑
@@ -108,11 +112,13 @@ export function CommandBar() {
             }
           }}
         />
-        {suggestions(focus).map((s) => (
-          <button type="button" key={s} className="chip" disabled={!ready || busy} onClick={() => submit(s)}>
-            {s}
-          </button>
-        ))}
+        <div className="chips">
+          {suggestions(focus).map((s) => (
+            <button type="button" key={s} className="chip" disabled={!ready || busy} onClick={() => submit(s)}>
+              {s}
+            </button>
+          ))}
+        </div>
       </form>
     </div>
   );
@@ -250,8 +256,32 @@ export function Settings() {
       </button>
       {open && (
         <div className="menu" onMouseLeave={() => setOpen(false)}>
+          <button className="phone-only close" onClick={() => setOpen(false)}>
+            ✕
+          </button>
           <div className="muted">
             storage: <b>{storage === "opfs" ? "saved in this browser (OPFS)" : storage}</b>
+          </div>
+          <div className="phone-only menu-row">
+            <button className={slowmo ? "on" : ""} onClick={() => useDb.setState({ slowmo: !slowmo })}>
+              🐢 slow-mo {slowmo ? "on" : "off"}
+            </button>
+            <button
+              onClick={() => {
+                setMuted(!mute);
+                setMute(!mute);
+              }}
+            >
+              {mute ? "🔇 sound off" : "🔊 sound on"}
+            </button>
+            <button
+              onClick={() => {
+                setShowLog(!showLog);
+                setOpen(false);
+              }}
+            >
+              log
+            </button>
           </div>
           <label>
             <input type="checkbox" checked={persist} onChange={(e) => void boot(e.target.checked)} /> keep data between visits

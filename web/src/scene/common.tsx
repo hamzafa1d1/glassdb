@@ -45,12 +45,37 @@ export function Label({
   );
 }
 
+/** True on phones and tablets, where there is no hover. */
+export const isTouch = () => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+
+/**
+ * Touch screens have no hover, so the first tap on a part asks Glim about it
+ * and a second tap on the same part opens it. Returns true if the tap was used
+ * to explain (the caller should then do nothing else).
+ */
+export function tapToExplain(e: ThreeEvent<MouseEvent>, topic?: TopicId, detail?: string): boolean {
+  if (!topic || !isTouch()) return false;
+  if (useDb.getState().hover?.object === e.object) return false;
+  useDb.getState().setHover(topic, detail, e.object);
+  return true;
+}
+
 /** Hover state for meshes: pointer cursor if clickable, and tells the guide what's under the pointer. */
 export function useHover(topic?: TopicId, detail?: string, clickable = true) {
   const [hovered, setHovered] = useState(false);
   return {
     hovered,
+    /** For clickable meshes: call first in onClick; if it returns true, stop. */
+    explain: (e: ThreeEvent<MouseEvent>) => tapToExplain(e, topic, detail),
     bind: {
+      ...(clickable
+        ? {}
+        : {
+            onClick: (e: ThreeEvent<MouseEvent>) => {
+              e.stopPropagation();
+              tapToExplain(e, topic, detail);
+            },
+          }),
       onPointerOver: (e: ThreeEvent<PointerEvent>) => {
         e.stopPropagation();
         setHovered(true);
@@ -104,12 +129,14 @@ export function GlowBox({
       ref={ref}
       position={position}
       onClick={
-        onClick &&
-        ((e) => {
-          e.stopPropagation();
-          document.body.style.cursor = "";
-          onClick();
-        })
+        onClick || topic
+          ? (e) => {
+              e.stopPropagation();
+              if (tapToExplain(e, topic, detail) || !onClick) return;
+              document.body.style.cursor = "";
+              onClick();
+            }
+          : undefined
       }
       {...(hoverable || onClick || topic ? bind : {})}
     >

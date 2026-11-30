@@ -388,7 +388,8 @@ function opShort(op: import("../engine/types").MicroOp): string {
 
 export function ContextCard() {
   const focus = useDb((s) => s.focus);
-  const [collapsed, setCollapsed] = useState(false);
+  // On phones the card starts folded so the 3D view has room; tap its title to open it.
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia("(max-width: 700px)").matches);
   let body: ReactNode;
   switch (focus.level) {
     case "db":
@@ -420,7 +421,7 @@ export function ContextCard() {
     <aside className={`card ${collapsed ? "collapsed" : ""} level-${focus.level}`}>
       <header onClick={() => setCollapsed(!collapsed)}>
         <span className="lvl">{LEVEL_NAME[focus.level]}</span>
-        <span className="toggle">{collapsed ? "+" : "−"}</span>
+        <span className="toggle">{collapsed ? "▴" : "▾"}</span>
       </header>
       {!collapsed && (
         <>

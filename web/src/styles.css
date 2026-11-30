@@ -244,3 +244,77 @@ button.slowmo.on { border-color: rgba(255, 216, 77, 0.55); color: #ffd84d; }
 .sizes button { padding: 2px 9px; }
 .sizes button.on { border-color: var(--accent); color: var(--accent); }
 .warn-soft { color: #ffa64d; }
+
+.phone-only { display: none !important; }
+.mathpanel { display: none; }
+body { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+/* ---------- phones ---------- */
+@media (max-width: 700px) {
+  .phone-only { display: flex !important; }
+  .top { padding: 8px; gap: 6px; align-items: center; }
+  .crumbs { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; max-width: calc(100vw - 64px); padding: 4px 8px; font-size: 13px; scrollbar-width: none; }
+  .crumbs::-webkit-scrollbar { display: none; }
+  .crumbs .depth { display: none; }
+  .settings .slowmo, .settings .sound, .settings .log-toggle { display: none; }
+  .settings > button { padding: 6px 12px; }
+  .settings .menu { position: fixed; top: 52px; left: 8px; right: 8px; width: auto; }
+  .settings .menu .close { position: absolute; top: 6px; right: 6px; padding: 2px 8px; }
+  .menu-row { gap: 6px; flex-wrap: wrap; }
+  .menu-row button.on { border-color: #ffd84d; color: #ffd84d; }
+
+  /* playback / slow-motion bar under the top bar */
+  .pill { position: fixed; top: 50px; left: 8px; right: 8px; max-width: none; flex-wrap: wrap; justify-content: center; border-radius: 14px; gap: 5px; }
+  .pill .now { order: 10; flex-basis: 100%; max-width: 100%; text-align: center; font-size: 11px; }
+  .pill .progress { width: 70px; }
+  .pill .rec { display: none; }
+
+  /* context card becomes a bottom sheet */
+  .card { top: auto; left: 8px; right: 8px; bottom: 96px; width: auto; max-height: 46vh; padding: 8px 12px; }
+  .card.collapsed { padding: 6px 12px; }
+  .card .lvl { font-size: 16px; }
+  .card .idea { font-size: 13px; margin: 4px 0 8px; }
+
+  /* command bar: full width, suggestions scroll sideways */
+  .commandbar { left: 8px; right: 8px; bottom: 8px; transform: none; width: auto; }
+  .commandbar .result { font-size: 11px; padding: 3px 10px; }
+  .commandbar form { flex-wrap: wrap; padding: 6px 8px; gap: 4px; }
+  .commandbar input { min-width: 0; font-size: 16px; /* 16px stops iOS zooming in */ }
+  .commandbar .chips { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .commandbar .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; }
+
+  /* Glim: smaller, sits above the folded card; the bubble scrolls */
+  .guide { left: auto; right: 8px; bottom: 140px; }
+  .guide .avatar, .glim { width: 50px; height: 50px; }
+  .bubble { left: auto; right: 0; bottom: 56px; width: calc(100vw - 16px); max-height: 34vh; overflow-y: auto; font-size: 12.5px; padding: 8px 10px; }
+  .bubble .more { margin-left: 6px; padding: 0 6px; font-size: 11px; color: var(--accent); }
+  .bubble-head { margin-bottom: 2px; }
+  .bubble-foot { margin-top: 4px; padding-top: 4px; }
+  .bubble::after { left: auto; right: 18px; }
+  .bubble p i { width: 34px; }
+  .app:has(.card:not(.collapsed)) .guide { display: none; }
+
+  /* log as a full-screen sheet */
+  .drawer { display: flex; left: 8px; right: 8px; top: 52px; bottom: 100px; width: auto; }
+  .app.guide-open .drawer { bottom: 100px; }
+
+  /* 3D labels a little smaller */
+  .label3d { font-size: 10.5px; }
+  .label3d b { font-size: 12px; }
+  .label3d.title b { font-size: 15px; }
+  .label3d.title span { font-size: 11px; }
+  .label3d.annot { font-size: 10px; }
+  .label3d.caption { width: 300px; font-size: 12px; }
+  .mathpanel { display: block; position: fixed; top: 122px; left: 8px; right: 8px; z-index: 21; pointer-events: none; }
+  .mathpanel .mc { width: auto; font-size: 10.5px; padding: 5px 8px; background: rgba(10, 13, 26, 0.88); }
+  .mathpanel .mc table, .mathpanel .mc tbody { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+  .mathpanel .mc tr { display: inline-flex; gap: 4px; }
+  .mathpanel .mc td { border: none; padding: 0; }
+  .mathpanel .mc-head { font-size: 9.5px; }
+  .mathpanel .mc-eq { font-size: 11.5px; padding: 3px 0; }
+  .mc-eq { font-size: 12px; }
+  .mc table { font-size: 10.5px; }
+  .label3d.marker span { font-size: 10px; }
+  .label3d.marker.on span { font-size: 11px; }
+}

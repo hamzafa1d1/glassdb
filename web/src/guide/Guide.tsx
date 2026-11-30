@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 
 import { sfx } from "../audio/sfx";
 import { LEVEL_NAME } from "../nav";
+import { isTouch } from "../scene/common";
 import { useDb } from "../store";
 import type { Object3D } from "three";
 
@@ -126,10 +127,14 @@ export function Guide() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetKey]);
   const [talking, setTalking] = useState(false);
+  // Phones: show one line, expand on demand.
+  const phone = window.matchMedia("(max-width: 700px)").matches;
+  const [more, setMore] = useState(false);
   const key = say.title + (say.detail ?? "") + (say.does ?? "");
 
   useEffect(() => {
     if (open && source !== "hover") sfx.talk();
+    setMore(false);
     setTalking(true);
     const t = setTimeout(() => setTalking(false), 900);
     return () => clearTimeout(t);
@@ -144,26 +149,35 @@ export function Guide() {
         <div className={`bubble ${source}`} key={key}>
           <div className="bubble-head">
             <b>{say.title}</b>
-            <span className="tag">{source === "hover" ? "you're pointing at" : source === "level" ? `${LEVEL_NAME[focus.level]} level` : source === "cpu" ? (movie ? "slow motion" : "this step") : "happening now"}</span>
+            <span className="tag">{source === "hover" ? (isTouch() ? "you tapped · tap again to open" : "you're pointing at") : source === "level" ? `${LEVEL_NAME[focus.level]} level` : source === "cpu" ? (movie ? "slow motion" : "this step") : "happening now"}</span>
           </div>
           {say.detail && <div className="detail">{say.detail}</div>}
-          {say.what && (
-            <p>
-              <i>What</i>
-              {say.what}
+          {phone && !more ? (
+            <p onClick={() => setMore(true)}>
+              {say.does ?? say.what}
+              {(say.why || (say.what && say.does)) && <button className="more">why? ▾</button>}
             </p>
-          )}
-          {say.does && (
-            <p>
-              <i>Does</i>
-              {say.does}
-            </p>
-          )}
-          {say.why && (
-            <p>
-              <i>Why</i>
-              {say.why}
-            </p>
+          ) : (
+            <>
+              {say.what && (
+                <p>
+                  <i>What</i>
+                  {say.what}
+                </p>
+              )}
+              {say.does && (
+                <p>
+                  <i>Does</i>
+                  {say.does}
+                </p>
+              )}
+              {say.why && (
+                <p>
+                  <i>Why</i>
+                  {say.why}
+                </p>
+              )}
+            </>
           )}
           <div className="bubble-foot">
             <label>

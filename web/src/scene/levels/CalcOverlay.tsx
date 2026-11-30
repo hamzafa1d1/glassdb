@@ -81,6 +81,49 @@ function ScanLine({ active, sweep, ms }: { active: boolean; sweep: boolean; ms: 
   );
 }
 
+export const isPhone = () => window.matchMedia("(max-width: 700px)").matches;
+
+/** Equation of the current step plus every value computed so far. */
+export function MathCard() {
+  const movie = useDb((s) => s.movie);
+  if (!movie) return null;
+  const c = calcState(movie.trace, movie.step);
+  const step = c.step;
+  const op = step?.kind === "op" ? step.op : null;
+  const is = (...regs: string[]) =>
+    !!op &&
+    (op.kind === "load" || op.kind === "set"
+      ? regs.includes(op.reg)
+      : op.kind === "alu"
+        ? regs.includes(op.dst)
+        : op.kind === "store"
+          ? regs.some((r) => op.what.includes(r))
+          : false);
+  return (
+    <div className="mc">
+      <div className="mc-head">
+        🐢 slow motion · <code>{movie.trace.command}</code> · step {movie.step + 1}/{movie.trace.steps.length}
+      </div>
+      {step && <div className={`mc-eq ${step.kind}`}>{equation(step)}</div>}
+      {c.verdict && (
+        <div className={`mc-verdict ${c.verdict.ok ? "ok" : "bad"}`}>
+          {c.verdict.ok ? "✓" : "✗"} {c.verdict.test}
+        </div>
+      )}
+      <table>
+        <tbody>
+          {VALUE_ORDER.filter(([k]) => c.v[k] !== undefined).map(([k, name]) => (
+            <tr key={k} className={is(k) ? "hot" : ""}>
+              <td>{name}</td>
+              <td>{c.v[k] > 0xffff ? `0x${c.v[k].toString(16).toUpperCase()}` : c.v[k]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function CalcOverlay({ page }: { page: VPage }) {
   const movie = useDb((s) => s.movie);
   const ms = useDb((s) => s.movieMs);
@@ -153,30 +196,12 @@ export function CalcOverlay({ page }: { page: VPage }) {
       <ScanLine active={c.crc !== "none"} sweep={c.crc === "sweep"} ms={ms} />
       <Anchor name="calc:scan" position={[PAGE_W / 2, PAGE_H / 2, 0]} />
 
-      {/* the math card, to the right of the page */}
-      <Label position={[RIGHT + 3.7, PAGE_H - 0.3, 0]} className="label3d mathcard">
-        <div className="mc">
-          <div className="mc-head">
-            🐢 slow motion · <code>{movie.trace.command}</code> · step {movie.step + 1}/{movie.trace.steps.length}
-          </div>
-          {step && <div className={`mc-eq ${step.kind}`}>{equation(step)}</div>}
-          {c.verdict && (
-            <div className={`mc-verdict ${c.verdict.ok ? "ok" : "bad"}`}>
-              {c.verdict.ok ? "✓" : "✗"} {c.verdict.test}
-            </div>
-          )}
-          <table>
-            <tbody>
-              {VALUE_ORDER.filter(([k]) => c.v[k] !== undefined).map(([k, name]) => (
-                <tr key={k} className={is(k) ? "hot" : ""}>
-                  <td>{name}</td>
-                  <td>{c.v[k] > 0xffff ? `0x${c.v[k].toString(16).toUpperCase()}` : c.v[k]}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Label>
+      {/* the math card, to the right of the page (phones show it as a panel instead) */}
+      {!isPhone() && (
+        <Label position={[RIGHT + 3.7, PAGE_H - 0.3, 0]} className="label3d mathcard">
+          <MathCard />
+        </Label>
+      )}
       <Anchor name="calc:card" position={[RIGHT + 2.4, PAGE_H - 0.6, 0]} />
     </group>
   );

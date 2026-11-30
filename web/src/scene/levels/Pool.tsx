@@ -181,7 +181,7 @@ function Shelf({ n }: { n: number }) {
   const width = Math.max(ids.length, 1) * SHELF_GAP + 0.6;
   const platform = useRef<Mesh>(null);
   useAnchor("disk", platform);
-  const { bind } = useHover("disk", `${ids.length} pages on disk`, true);
+  const { bind, explain } = useHover("disk", `${ids.length} pages on disk`, true);
   return (
     <group>
       <mesh
@@ -190,6 +190,7 @@ function Shelf({ n }: { n: number }) {
         {...bind}
         onClick={(e) => {
           e.stopPropagation();
+          if (explain(e)) return;
           document.body.style.cursor = "";
           go({ level: "disk" });
         }}

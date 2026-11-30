@@ -24,6 +24,11 @@ each level removes one abstraction (Esc or ↑ goes back up):
 | **Bits** | One byte as 8 bits with their place values |
 | **CPU** | The engine's real steps: registers, ALU, memory. Step through an `insert` and watch `upper − len` become the row's offset, then get split into two bytes and stored |
 
+**Works on phones too.** The card becomes a bottom sheet, the command bar's
+suggestions scroll sideways, and the camera backs off to fit portrait screens.
+There's no hover on touch screens, so the first tap on a part asks Glim about
+it and a second tap opens it.
+
 **Glim**, the little glass block in the bottom-left corner, is your guide.
 Point at any part and Glim explains what it is, what it does and why it's
 built that way. While commands run, Glim narrates each engine event; at the

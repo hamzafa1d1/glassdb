@@ -6,6 +6,7 @@ import { World } from "./scene/World";
 import { useDb } from "./store";
 import { Breadcrumb, CommandBar, LogDrawer, MovieBar, PlaybackPill, Settings } from "./ui/Chrome";
 import { ContextCard } from "./ui/ContextCard";
+import { MathCard } from "./scene/levels/CalcOverlay";
 import { Guide } from "./guide/Guide";
 
 /** Plays queued engine events one at a time. */
@@ -128,6 +129,9 @@ export default function App() {
         <Settings />
       </header>
       <ContextCard />
+      <div className="mathpanel">
+        <MathCard />
+      </div>
       <svg className="glim-pointer" aria-hidden>
         <defs>
           <linearGradient id="glim-grad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="1">
