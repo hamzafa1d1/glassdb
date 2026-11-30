@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { DbClient } from "./engine/client";
 import { describeEvent, describeOutput, type DbSnapshot, type EngineEvent, type MicroOp, type PageDetail } from "./engine/types";
+import { applyPoolEvent, diffPool, emptyPool, poolFromSnapshot, type VPool } from "./model/pool";
 import { applyEvent, diff, fromSnapshot, type Pages } from "./model/visual";
 import type { Object3D } from "three";
 
@@ -37,6 +38,7 @@ interface State {
 
   /** The model the scene draws. Changes only when an event is played. */
   pages: Pages;
+  pool: VPool;
   /** High-level events waiting to be shown (CPU steps are kept in traces instead). */
   queue: EngineEvent[];
   current: EngineEvent | null;
@@ -106,6 +108,11 @@ const MARKED: EngineEvent["type"][] = [
   "TupleDeleted",
   "SlotAllocated",
   "HeaderUpdated",
+  "BufferHit",
+  "BufferMiss",
+  "PageLoaded",
+  "PageEvicted",
+  "FrameDirtied",
   "PageFull",
   "ChecksumFailed",
 ];
@@ -131,6 +138,7 @@ export const useDb = create<State>((set, get) => ({
   focus: { level: "db" },
   detail: null,
   pages: {},
+  pool: emptyPool(),
   queue: [],
   current: null,
   currentAt: 0,
@@ -169,6 +177,7 @@ export const useDb = create<State>((set, get) => ({
         storage,
         storageNote: note,
         pages: fromSnapshot(snap),
+        pool: poolFromSnapshot(snap),
         queue: [],
         current: null,
         pendingSnapshot: null,
@@ -251,6 +260,7 @@ export const useDb = create<State>((set, get) => ({
       current: ev,
       currentAt: performance.now(),
       pages: applyEvent(s.pages, ev),
+      pool: applyPoolEvent(s.pool, ev),
       history: [...s.history, ev].slice(-MAX_HISTORY),
     }));
     if (rest.length === 0) get().reconcile();
@@ -262,10 +272,15 @@ export const useDb = create<State>((set, get) => ({
     sfx.skip();
     if (queue.some((e) => e.type === "ChecksumFailed")) playEvent(queue.find((e) => e.type === "ChecksumFailed")!, false);
     let pages = get().pages;
-    for (const ev of queue) pages = applyEvent(pages, ev);
+    let pool = get().pool;
+    for (const ev of queue) {
+      pages = applyEvent(pages, ev);
+      pool = applyPoolEvent(pool, ev);
+    }
     set((s) => ({
       queue: [],
       pages,
+      pool,
       current: null,
       currentAt: performance.now(),
       history: [...s.history, ...queue].slice(-MAX_HISTORY),
@@ -276,10 +291,10 @@ export const useDb = create<State>((set, get) => ({
   reconcile: () => {
     const snap = get().pendingSnapshot;
     if (!snap || get().queue.length > 0) return;
-    const problems = diff(get().pages, snap);
+    const problems = [...diff(get().pages, snap), ...diffPool(get().pool, snap)];
     if (problems.length) console.warn("[glassdb] UI drift", problems);
     const pages = fromSnapshot(snap);
-    set({ pages, pendingSnapshot: null, drift: problems, storage: snap.storage });
+    set({ pages, pool: poolFromSnapshot(snap), pendingSnapshot: null, drift: problems, storage: snap.storage });
     // If the focused page or row no longer exists (reset, delete), step back up.
     const f = get().focus;
     if ("pageId" in f && !(f.pageId in pages)) set({ focus: { level: "disk" } });
@@ -307,18 +322,19 @@ export const useDb = create<State>((set, get) => ({
   setCpu: (cpuTrace, cpuStep = 0) => set({ cpuTrace, cpuStep }),
 
   applyUpTo: (seq) => {
-    let { queue, pages, history } = get();
+    let { queue, pages, history, pool } = get();
     let cur: EngineEvent | null = null;
     while (queue.length && queue[0].seq <= seq) {
       const ev = queue[0];
       queue = queue.slice(1);
       pages = applyEvent(pages, ev);
+      pool = applyPoolEvent(pool, ev);
       history = [...history, ev];
       cur = ev;
     }
     if (cur) {
       playEvent(cur, false);
-      set({ queue, pages, history: history.slice(-MAX_HISTORY), current: cur, currentAt: performance.now() });
+      set({ queue, pages, pool, history: history.slice(-MAX_HISTORY), current: cur, currentAt: performance.now() });
     }
   },
 

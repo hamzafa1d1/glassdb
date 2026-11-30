@@ -48,4 +48,8 @@ export class DbClient {
   inspect(pageId: number) {
     return this.call<PageDetail>({ kind: "inspect", pageId });
   }
+  /** Writes dirty buffer-pool pages to storage (no events). */
+  flush() {
+    return this.call<null>({ kind: "flush" });
+  }
 }

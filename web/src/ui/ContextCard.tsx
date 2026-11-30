@@ -62,6 +62,49 @@ function DbCard() {
       <p className="hint">
         Send it a command below (try <code>insert hello</code>), or click the box to look inside.
       </p>
+      <Deeper onClick={() => go({ level: "pool" })}>Open the buffer pool</Deeper>
+    </>
+  );
+}
+
+function PoolCard() {
+  const pool = useDb((s) => s.pool);
+  const go = useDb((s) => s.go);
+  const run = useDb((s) => s.run);
+  const busy = useDb((s) => s.busy);
+  const st = pool.stats;
+  const total = st.hits + st.misses;
+  const used = pool.frames.filter((f) => f.pageId !== null).length;
+  const dirty = pool.frames.filter((f) => f.dirty).length;
+  return (
+    <>
+      <Facts
+        rows={[
+          ["frames", `${used} used of ${pool.frames.length} · ${dirty} dirty`],
+          ["hits / misses", `${st.hits} / ${st.misses}${total ? ` (${Math.round((st.hits * 100) / total)}% hits)` : ""}`],
+          ["evictions", st.evictions],
+          ["disk writes", `${st.writes}${st.writes_deferred ? ` (${st.writes_deferred} changes kept in memory)` : ""}`],
+          ["clock hand", `frame ${pool.hand}`],
+        ]}
+      />
+      <p className="hint">
+        Try <code>scan</code> twice: the second time every page is a hit. Then shrink the pool to 2 frames and scan again
+        to watch the clock hand evict.
+      </p>
+      <div className="sizes">
+        <span className="muted small">frames:</span>
+        {[1, 2, 4, 8].map((n) => (
+          <button key={n} className={pool.frames.length === n ? "on" : ""} disabled={busy} onClick={() => void run(`pool ${n}`)}>
+            {n}
+          </button>
+        ))}
+        <button disabled={busy} onClick={() => void run("scan")}>
+          scan
+        </button>
+        <button disabled={busy || dirty === 0} onClick={() => void run("flush")}>
+          flush
+        </button>
+      </div>
       <Deeper onClick={() => go({ level: "disk" })}>Open the disk</Deeper>
     </>
   );
@@ -80,8 +123,8 @@ function DiskCard() {
         ]}
       />
       <p className="hint">
-        Every command reads whole pages from the file and writes them back (blue and orange flashes). There is no
-        memory cache yet: that's phase 2. <code>fill 400</code> fills page 0 and starts page 1.
+        Pages are read from this file only on a buffer-pool miss (blue), and written back only when a dirty page is
+        evicted or flushed (orange). <code>fill 400</code> fills page 0 and starts page 1.
       </p>
       {list.slice(0, 8).map((p) => (
         <Deeper key={p.pageId} onClick={() => go({ level: "page", pageId: p.pageId })}>
@@ -110,9 +153,13 @@ function PageCard({ pageId }: { pageId: number }) {
           [
             "checksum",
             d ? (
-              <span className={d.stored_checksum === d.computed_checksum ? "ok" : "bad"}>
-                {hex32(d.stored_checksum)} {d.stored_checksum === d.computed_checksum ? "✓ intact" : "✗ damaged"}
-              </span>
+              d.dirty ? (
+                <span className="warn-soft">dirty in frame {d.frame}: recomputed when written</span>
+              ) : (
+                <span className={d.stored_checksum === d.computed_checksum ? "ok" : "bad"}>
+                  {hex32(d.stored_checksum)} {d.stored_checksum === d.computed_checksum ? "✓ intact" : "✗ damaged"}
+                </span>
+              )
             ) : (
               "…"
             ),
@@ -346,6 +393,9 @@ export function ContextCard() {
   switch (focus.level) {
     case "db":
       body = <DbCard />;
+      break;
+    case "pool":
+      body = <PoolCard />;
       break;
     case "disk":
       body = <DiskCard />;

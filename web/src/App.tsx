@@ -65,6 +65,23 @@ function useAudioUnlock() {
   }, []);
 }
 
+/**
+ * Changed pages live in the buffer pool until they're written. Write them out
+ * when the tab is hidden or closed, so a reload finds them on disk.
+ */
+function useFlushOnHide() {
+  useEffect(() => {
+    const flush = () => void useDb.getState().client?.flush().catch(() => {});
+    const onVis = () => document.visibilityState === "hidden" && flush();
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, []);
+}
+
 /** Esc / Backspace go up one level (when not typing). */
 function useKeys() {
   useEffect(() => {
@@ -91,6 +108,7 @@ export default function App() {
   useMovie();
   useKeys();
   useAudioUnlock();
+  useFlushOnHide();
 
   useEffect(() => {
     if (booted.current) return; // React StrictMode runs effects twice in development

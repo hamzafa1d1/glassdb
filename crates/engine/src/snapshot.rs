@@ -7,6 +7,7 @@
 
 use serde::Serialize;
 
+use crate::buffer::PoolView;
 use crate::events::preview;
 use crate::page::{Page, PageId, Region, SlotInfo, HEADER_SIZE, PAGE_SIZE, SLOT_SIZE};
 
@@ -48,8 +49,13 @@ pub struct PageDetail {
     pub computed_checksum: u32,
     pub header_size: usize,
     pub slot_size: usize,
-    /// All 8192 bytes, exactly as stored.
+    /// All 8192 bytes: the copy in the buffer pool if the page is cached, else the copy on disk.
     pub bytes: Vec<u8>,
+    /// Buffer frame holding the page, if it is cached.
+    pub frame: Option<usize>,
+    /// True when the cached copy has changes not yet written to disk. Its stored
+    /// checksum is stale until then: it's recomputed on write.
+    pub dirty: bool,
 }
 
 /// The whole database, compactly.
@@ -58,6 +64,7 @@ pub struct DbSnapshot {
     pub storage: &'static str,
     pub page_size: usize,
     pub pages: Vec<PageSummary>,
+    pub pool: PoolView,
 }
 
 pub(crate) fn summarize(id: PageId, raw: &[u8; PAGE_SIZE]) -> PageSummary {
@@ -122,5 +129,7 @@ pub(crate) fn detail(id: PageId, raw: &[u8; PAGE_SIZE]) -> PageDetail {
         header_size: HEADER_SIZE,
         slot_size: SLOT_SIZE,
         bytes: raw.to_vec(),
+        frame: None,
+        dirty: false,
     }
 }

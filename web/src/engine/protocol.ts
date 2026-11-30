@@ -5,6 +5,7 @@ export type WorkerRequest = { id: number } & (
   | { kind: "execute"; command: string }
   | { kind: "snapshot" }
   | { kind: "inspect"; pageId: number }
+  | { kind: "flush" }
 );
 
 export type WorkerReply =

@@ -138,7 +138,7 @@ export const sfx = {
 
 /** Sound for one engine event as it plays. `busy` = many events queued, keep it quiet. */
 export function playEvent(e: EngineEvent, busy: boolean) {
-  if (busy && e.type !== "PageAllocated" && e.type !== "ChecksumFailed") return;
+  if (busy && e.type !== "PageAllocated" && e.type !== "ChecksumFailed" && e.type !== "PageEvicted") return;
   switch (e.type) {
     case "PageRead":
       return throttled("read", 50, (c, o) => tone(c, o, { freq: 520, to: 700, dur: 0.09, type: "triangle", gain: 0.1 }));
@@ -176,6 +176,29 @@ export function playEvent(e: EngineEvent, busy: boolean) {
         whoosh(c, o, 3000, 200, 0.3, 0.2);
         tone(c, o, { freq: 140, to: 60, dur: 0.3, type: "sawtooth", gain: 0.06 });
       });
+    case "BufferHit":
+      return throttled("hit", 50, (c, o) => {
+        tone(c, o, { freq: 1318, dur: 0.12, gain: 0.08 });
+        tone(c, o, { freq: 1760, dur: 0.16, gain: 0.06, delay: 0.05 });
+      });
+    case "BufferMiss":
+      return throttled("miss", 60, (c, o) => tone(c, o, { freq: 196, to: 130, dur: 0.18, type: "triangle", gain: 0.12 }));
+    case "ClockCheck":
+      return throttled("clock", 40, (c, o) =>
+        e.outcome === "victim"
+          ? tone(c, o, { freq: 220, dur: 0.14, type: "square", gain: 0.05 })
+          : tone(c, o, { freq: e.outcome === "pinned" ? 900 : 1500, dur: 0.03, type: "square", gain: 0.035 }),
+      );
+    case "PageEvicted":
+      return throttled("evict", 60, (c, o) => whoosh(c, o, 1800, 250, 0.3, 0.14));
+    case "PageLoaded":
+      return throttled("load", 50, (c, o) => tone(c, o, { freq: 440, to: 880, dur: 0.12, gain: 0.07 }));
+    case "FrameDirtied":
+      return throttled("dirty", 50, (c, o) => tone(c, o, { freq: 740, dur: 0.06, type: "triangle", gain: 0.06 }));
+    case "FrameFlushed":
+      return throttled("flush", 50, (c, o) => tone(c, o, { freq: 700, to: 420, dur: 0.1, type: "triangle", gain: 0.1 }));
+    case "PoolResized":
+      return throttled("resize", 100, (c, o) => whoosh(c, o, 400, 2000, 0.4, 0.15));
     case "CommandFinished":
       return e.ok ? undefined : sfx.error();
     default:

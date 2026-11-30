@@ -33,6 +33,8 @@ pub enum Error {
     Io(String),
     /// A command could not be parsed.
     Parse(String),
+    /// Every frame of the buffer pool is pinned, so nothing can be evicted.
+    BufferFull { frames: usize },
 }
 
 impl fmt::Display for Error {
@@ -73,6 +75,10 @@ impl fmt::Display for Error {
             }
             Error::Io(msg) => write!(f, "storage error: {msg}"),
             Error::Parse(msg) => write!(f, "{msg}"),
+            Error::BufferFull { frames } => write!(
+                f,
+                "all {frames} buffer frames are pinned; make the pool bigger with `pool <n>`"
+            ),
         }
     }
 }

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DbSnapshot, Response } from "../engine/types";
 import { layoutPage } from "../scene/layout";
+import { applyPoolEvent, diffPool, emptyPool, poolFromSnapshot, type VPool } from "./pool";
 import { applyEvent, deadRegions, diff, fromSnapshot, type Pages } from "./visual";
 
 const steps: { response: Response; snapshot: DbSnapshot }[] = readFileSync(
@@ -19,15 +20,21 @@ const steps: { response: Response; snapshot: DbSnapshot }[] = readFileSync(
 
 describe("event replay matches storage", () => {
   let model: Pages = {};
+  let pool: VPool = emptyPool(4);
   steps.forEach(({ response, snapshot }, i) => {
     it(`step ${i + 1}: ${response.command}`, () => {
-      for (const e of response.events) model = applyEvent(model, e);
+      for (const e of response.events) {
+        model = applyEvent(model, e);
+        pool = applyPoolEvent(pool, e);
+      }
       expect(diff(model, snapshot)).toEqual([]);
+      expect(diffPool(pool, snapshot)).toEqual([]);
       for (const p of snapshot.pages) {
         if (p.valid) expect(deadRegions(model[p.page_id])).toEqual(p.dead_regions);
       }
       // The UI replaces its model with the snapshot once a batch is shown.
       model = fromSnapshot(snapshot);
+      pool = poolFromSnapshot(snapshot);
     });
   });
 });

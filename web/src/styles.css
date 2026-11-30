@@ -232,3 +232,15 @@ button.slowmo.on { border-color: rgba(255, 216, 77, 0.55); color: #ffd84d; }
 .mc td:last-child { text-align: right; }
 .mc tr.hot td { color: #ffd84d; }
 .mc tr.hot td:last-child { font-weight: 700; }
+
+/* buffer pool */
+.label3d.framepage { font: 700 13px var(--mono); color: #05060d; text-shadow: none; line-height: 1.1; }
+.label3d.framepage .empty { color: #8d97ad; font-weight: 500; font-size: 11px; }
+.label3d.framepage i { display: block; font-style: normal; font-size: 9.5px; color: #ffa64d; text-shadow: 0 0 3px #000; }
+.label3d .cache { font-size: 11px; color: var(--accent); }
+.label3d .cache.dirty { color: #ffa64d; }
+.label3d .cache.off { color: #5a6478; }
+.sizes { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 8px 0; }
+.sizes button { padding: 2px 9px; }
+.sizes button.on { border-color: var(--accent); color: var(--accent); }
+.warn-soft { color: #ffa64d; }

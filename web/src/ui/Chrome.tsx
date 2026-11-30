@@ -39,6 +39,9 @@ export function Breadcrumb() {
 function suggestions(f: Focus): string[] {
   switch (f.level) {
     case "db":
+      return ["insert hello", "fill 400", "scan"];
+    case "pool":
+      return ["scan", "pool 2", "pool 8", "flush", "fill 1500"];
     case "disk":
       return ["insert hello", "fill 400", "pages"];
     case "page":

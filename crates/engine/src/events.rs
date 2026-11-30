@@ -90,6 +90,46 @@ pub enum Event {
     /// A byte was flipped on disk on purpose (the `corrupt` command), bypassing the checksum.
     PageCorrupted { page_id: PageId, byte_offset: u16 },
 
+    // ---- buffer pool ----
+    /// The page was already in a frame: no disk read needed.
+    BufferHit { page_id: PageId, frame: usize },
+    /// The page was not in any frame and must be read from disk.
+    BufferMiss { page_id: PageId },
+    /// A page was placed into a frame (after a disk read or allocation).
+    PageLoaded { page_id: PageId, frame: usize },
+    /// The running command started using the page; it can't be evicted until unpinned.
+    FramePinned {
+        page_id: PageId,
+        frame: usize,
+        pins: u32,
+    },
+    /// The command is done with the page.
+    FrameUnpinned {
+        page_id: PageId,
+        frame: usize,
+        pins: u32,
+    },
+    /// The page in memory now differs from the copy on disk.
+    FrameDirtied { page_id: PageId, frame: usize },
+    /// The clock hand looked at a frame. `outcome` is "pinned", "second_chance" or "victim";
+    /// `hand` is where the hand points next.
+    ClockCheck {
+        frame: usize,
+        page_id: Option<PageId>,
+        outcome: String,
+        hand: usize,
+    },
+    /// A page left the pool. If it was dirty it was written to disk first.
+    PageEvicted {
+        page_id: PageId,
+        frame: usize,
+        dirty: bool,
+    },
+    /// A dirty page was written to disk and stays in memory, now clean.
+    FrameFlushed { page_id: PageId, frame: usize },
+    /// The pool was emptied and rebuilt with a new number of frames.
+    PoolResized { frames: usize },
+
     // ---- CPU level ----
     /// One primitive step (load, ALU, store, copy, CRC round...) on a page.
     /// Only recorded for single-row commands; see [`crate::trace`].

@@ -73,6 +73,14 @@ impl GlassDb {
         Ok(serde_json::to_string(&detail).expect("details always serialize"))
     }
 
+    /// Writes every dirty buffer-pool page to storage, without recording a command.
+    /// Called when the browser tab is hidden or closed.
+    pub fn flush(&mut self) -> Result<(), JsError> {
+        self.db
+            .flush_quietly()
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+
     #[wasm_bindgen(getter, js_name = storageKind)]
     pub fn storage_kind(&self) -> String {
         self.kind.to_string()

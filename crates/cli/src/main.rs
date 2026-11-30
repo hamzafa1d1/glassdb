@@ -71,8 +71,9 @@ fn main() {
             (None, out) => println!("{}", describe(out)),
         }
     }
-    if let Err(e) = db.sync() {
-        eprintln!("sync failed: {e}");
+    // Dirty pages live in the buffer pool until written: write them before exiting.
+    if let Err(e) = db.flush_quietly() {
+        eprintln!("flush failed: {e}");
     }
 }
 

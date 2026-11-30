@@ -16,6 +16,7 @@ each level removes one abstraction (Esc or ↑ goes back up):
 | Level | What you see |
 |---|---|
 | **Database** | One box you send commands to |
+| **Buffer pool** | Memory frames around a clock face; the clock hand evicts pages; hits, misses, dirty pages and pins |
 | **Disk** | The file: a row of 8 KB pages, flashing on every read and write |
 | **Page** | Header, slot array growing down, free space, rows growing up |
 | **Row** | The slot entry `(offset, len)` pointing at the row's bytes |
@@ -50,7 +51,7 @@ checksum implementation. Tracing is on for single-row commands (`insert`, `get`,
 
 **▶ Live demo: https://hamzafa1d1.github.io/glassdb/**
 
-> **Status:** Phase 1 of 12 (pages and disk). See the [roadmap](docs/PLAN.md).
+> **Status:** Phase 2 of 12 (buffer pool). See the [roadmap](docs/PLAN.md).
 
 ## How it works
 
@@ -69,7 +70,8 @@ checksum implementation. Tracing is on for single-row commands (`insert`, `get`,
 
 * **`crates/engine`**: the database. Pure Rust, with no OS, network or browser
   code. Storage comes in through the `Storage` trait, and every internal step
-  is recorded as an `Event`.
+  is recorded as an `Event`. Pages go through a buffer pool (`buffer.rs`):
+  frames, pins, dirty write-back and clock eviction.
 * **`crates/wasm`**: `wasm-bindgen` bindings plus an Origin Private File
   System (OPFS) storage backend, so data survives page reloads.
 * **`crates/cli`**: a native shell over the same engine, backed by a real
@@ -105,6 +107,9 @@ compact 0             slide live tuples together, reclaim the garbage
 corrupt 0             flip a byte on disk behind the engine's back
 verify 0              ...and watch the CRC32 checksum catch it
 pages                 list pages
+pool 2                shrink the buffer pool to 2 frames (pool alone shows it)
+scan                  read every page through the pool (run it twice: hits!)
+flush                 write every dirty page to disk
 help                  everything else
 ```
 

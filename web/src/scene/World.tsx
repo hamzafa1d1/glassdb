@@ -10,6 +10,7 @@ import { useDb } from "../store";
 import { CpuLevel } from "./levels/Cpu";
 import { BitLevel, BytesLevel, PageLevel, RowLevel } from "./levels/Inner";
 import { DbLevel, DISK_SPACING, DiskLevel } from "./levels/Outer";
+import { PoolLevel, poolRadius } from "./levels/Pool";
 import { Pointer } from "./Pointer";
 import { Space } from "./Space";
 
@@ -19,8 +20,12 @@ interface Shot {
   offset: [number, number, number];
 }
 
-function shotFor(f: Focus, pageCount: number, filming: boolean): Shot {
+function shotFor(f: Focus, pageCount: number, filming: boolean, frames: number): Shot {
   switch (f.level) {
+    case "pool": {
+      const r = poolRadius(frames);
+      return { target: [0, -0.7, 0], offset: [0, 0.4, 8.5 + r * 2.4] };
+    }
     case "db":
       return { target: [0, 1.6, 0], offset: [2.2, 1.4, 7.2] };
     case "disk": {
@@ -46,14 +51,15 @@ function CameraRig() {
   const focus = useDb((s) => s.focus);
   const pageCount = useDb((s) => Object.keys(s.pages).length);
   const filming = useDb((s) => s.movie !== null);
+  const frames = useDb((s) => s.pool.frames.length);
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as { target: Vector3; update(): void } | null;
   const flight = useRef<{ t: number; fromPos: Vector3; fromTarget: Vector3; toPos: Vector3; toTarget: Vector3 } | null>(null);
-  const key = JSON.stringify(focus) + (focus.level === "disk" ? pageCount : "") + (focus.level === "page" && filming ? "film" : "");
+  const key = JSON.stringify(focus) + (focus.level === "disk" ? pageCount : "") + (focus.level === "page" && filming ? "film" : "") + (focus.level === "pool" ? frames : "");
 
   useEffect(() => {
     if (!controls) return;
-    const shot = shotFor(focus, pageCount, filming);
+    const shot = shotFor(focus, pageCount, filming, frames);
     const toTarget = new Vector3(...shot.target);
     flight.current = {
       t: 0,
@@ -95,6 +101,8 @@ function Level() {
   switch (focus.level) {
     case "db":
       return <DbLevel />;
+    case "pool":
+      return <PoolLevel />;
     case "disk":
       return <DiskLevel />;
     case "page":
@@ -113,6 +121,7 @@ function Level() {
 export function World() {
   const go = useDb((s) => s.go);
   const outer = useDb((s) => s.focus.level === "db" || s.focus.level === "disk");
+  const poolLevel = useDb((s) => s.focus.level === "pool");
   // drei's <Html> picks its DOM parent when it mounts; mounting labels before the
   // canvas is fully connected leaves them attached to the wrong parent.
   const [created, setCreated] = useState(false);
@@ -135,7 +144,7 @@ export function World() {
       <ambientLight intensity={0.6} />
       <directionalLight position={[5, 10, 6]} intensity={1.1} />
       <directionalLight position={[-6, 4, -4]} intensity={0.35} color="#88aaff" />
-      <gridHelper args={[80, 80, "#123a44", "#0a1a20"]} position={[0, outer ? -0.12 : -2.6, 0]} />
+      <gridHelper args={[80, 80, "#123a44", "#0a1a20"]} position={[0, outer ? -0.12 : poolLevel ? -7.5 : -2.6, 0]} />
       {created && <Level />}
       <CameraRig />
       <ViewShift />

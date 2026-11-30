@@ -28,7 +28,9 @@ export function resolveAnchor(key: string): Object3D | null {
   const direct = anchors.get(key);
   if (direct) return direct;
   const m = /^(?:row|slot|header):(\d+)/.exec(key);
-  return m ? (anchors.get(`page:${m[1]}`) ?? null) : null;
+  if (m) return anchors.get(`page:${m[1]}`) ?? null;
+  if (key.startsWith("frame:")) return anchors.get("pool") ?? null;
+  return null;
 }
 
 export function eventAnchor(e: EngineEvent): string | null {
@@ -43,6 +45,19 @@ export function eventAnchor(e: EngineEvent): string | null {
       return `page:${e.page_id}`;
     case "HeaderUpdated":
       return `header:${e.page_id}`;
+    case "BufferHit":
+    case "PageLoaded":
+    case "FramePinned":
+    case "FrameUnpinned":
+    case "FrameDirtied":
+    case "PageEvicted":
+    case "FrameFlushed":
+    case "ClockCheck":
+      return `frame:${e.frame}`;
+    case "BufferMiss":
+      return `page:${e.page_id}`;
+    case "PoolResized":
+      return "pool";
     case "SlotAllocated":
     case "TupleDeleted":
       return `slot:${e.page_id}:${e.slot}`;
@@ -72,6 +87,8 @@ export function levelAnchor(f: Focus): string | null {
   switch (f.level) {
     case "db":
       return "db";
+    case "pool":
+      return "pool";
     case "disk":
       return "disk";
     case "page":

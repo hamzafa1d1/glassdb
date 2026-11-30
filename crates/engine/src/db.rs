@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 
-use crate::disk::DiskManager;
+use crate::buffer::{BufferPool, DEFAULT_FRAMES};
 use crate::error::{Error, Result};
 use crate::events::{preview, Event, Logged};
 use crate::page::{PageId, MAX_TUPLE_SIZE, PAGE_SIZE};
@@ -24,9 +24,12 @@ Phase 1 commands (pages and disk)
   delete <page> <slot>   mark a tuple dead (its bytes stay until compaction)
   compact <page>         slide live tuples together and reclaim garbage
   newpage                allocate an empty page
-  verify <page>          read a page and check its checksum
+  verify <page>          read a page from disk (bypassing the pool) and check its checksum
   corrupt <page> [byte]  flip a byte on disk behind the checksum's back
   pages                  list pages
+  pool [n]               show the buffer pool, or resize it to n frames
+  flush                  write every dirty page to disk
+  scan                   read every page through the buffer pool
   reset                  delete everything
   help                   show this help";
 
@@ -76,7 +79,7 @@ pub struct Response {
 }
 
 pub struct Database<S: Storage> {
-    disk: DiskManager<S>,
+    pool: BufferPool<S>,
     /// Page touched by the running command, so its trace can be flushed on error.
     last_page: Option<PageId>,
 }
@@ -84,7 +87,7 @@ pub struct Database<S: Storage> {
 impl<S: Storage> Database<S> {
     pub fn new(storage: S) -> Self {
         Database {
-            disk: DiskManager::new(storage),
+            pool: BufferPool::new(storage, DEFAULT_FRAMES),
             last_page: None,
         }
     }
@@ -92,7 +95,7 @@ impl<S: Storage> Database<S> {
     /// Runs one text command.
     pub fn execute(&mut self, line: &str) -> Response {
         let command = line.trim().to_string();
-        self.disk.events.emit(Event::CommandStarted {
+        self.pool.disk.events.emit(Event::CommandStarted {
             command: command.clone(),
         });
         // CPU-level tracing only for single-row commands (see `trace`).
@@ -101,15 +104,16 @@ impl<S: Storage> Database<S> {
             word.as_str(),
             "insert" | "ins" | "get" | "delete" | "del" | "verify"
         );
-        self.disk.tracer.set_enabled(traced);
+        self.pool.disk.tracer.set_enabled(traced);
         let result = self.dispatch(&command);
+        self.pool.unpin_all();
         if let Some(id) = self.last_page {
-            self.disk.flush_ops(id); // ops recorded before an error
+            self.pool.disk.flush_ops(id); // ops recorded before an error
         }
-        self.disk.tracer.set_enabled(false);
+        self.pool.disk.tracer.set_enabled(false);
         self.last_page = None;
         let ok = result.is_ok();
-        self.disk.events.emit(Event::CommandFinished { ok });
+        self.pool.disk.events.emit(Event::CommandFinished { ok });
         let (output, error) = match result {
             Ok(out) => (out, None),
             Err(e) => (Output::None, Some(e.to_string())),
@@ -119,7 +123,7 @@ impl<S: Storage> Database<S> {
             ok,
             output,
             error,
-            events: self.disk.events.drain(),
+            events: self.pool.disk.events.drain(),
         }
     }
 
@@ -167,10 +171,10 @@ impl<S: Storage> Database<S> {
             }
             "get" => {
                 let (page_id, slot) = page_and_slot(rest)?;
-                let page = self.disk.read(page_id)?;
+                let page = self.pool.fetch(page_id)?;
                 self.last_page = Some(page_id);
-                let bytes = page.get_traced(slot, &mut self.disk.tracer)?;
-                self.disk.flush_ops(page_id);
+                let bytes = page.get_traced(slot, &mut self.pool.disk.tracer)?;
+                self.pool.disk.flush_ops(page_id);
                 Ok(Output::Tuple {
                     page_id,
                     slot,
@@ -180,17 +184,17 @@ impl<S: Storage> Database<S> {
             }
             "delete" | "del" => {
                 let (page_id, slot) = page_and_slot(rest)?;
-                let mut page = self.disk.read(page_id)?;
+                let mut page = self.pool.fetch(page_id)?;
                 self.last_page = Some(page_id);
-                let old = page.delete_traced(slot, &mut self.disk.tracer)?;
-                self.disk.flush_ops(page_id);
-                self.disk.events.emit(Event::TupleDeleted {
+                let old = page.delete_traced(slot, &mut self.pool.disk.tracer)?;
+                self.pool.disk.flush_ops(page_id);
+                self.pool.disk.events.emit(Event::TupleDeleted {
                     page_id,
                     slot,
                     offset: old.offset,
                     len: old.len,
                 });
-                self.disk.write(&mut page)?;
+                self.pool.write(&page)?;
                 Ok(Output::Deleted {
                     page_id,
                     slot,
@@ -199,11 +203,11 @@ impl<S: Storage> Database<S> {
             }
             "compact" | "vacuum" => {
                 let page_id = parse_num(rest, "page")?;
-                let mut page = self.disk.read(page_id)?;
+                let mut page = self.pool.fetch(page_id)?;
                 let before = page.free_space();
                 let moves = page.compact();
                 for m in &moves {
-                    self.disk.events.emit(Event::TupleMoved {
+                    self.pool.disk.events.emit(Event::TupleMoved {
                         page_id,
                         slot: m.slot,
                         from: m.from,
@@ -212,11 +216,12 @@ impl<S: Storage> Database<S> {
                     });
                 }
                 let reclaimed = (page.free_space() - before) as u16;
-                self.disk
+                self.pool
+                    .disk
                     .events
                     .emit(Event::PageCompacted { page_id, reclaimed });
                 self.emit_header(&page);
-                self.disk.write(&mut page)?;
+                self.pool.write(&page)?;
                 Ok(Output::Compacted {
                     page_id,
                     moved: moves.len(),
@@ -224,14 +229,15 @@ impl<S: Storage> Database<S> {
                 })
             }
             "newpage" => {
-                let page = self.disk.allocate()?;
+                let page = self.pool.allocate()?;
                 Ok(Output::Message {
                     text: format!("allocated page {}", page.id()),
                 })
             }
             "verify" => {
                 let page_id = parse_num(rest, "page")?;
-                let page = self.disk.read(page_id)?;
+                // Checks the copy on disk, not the cached one.
+                let page = self.pool.disk.read(page_id)?;
                 Ok(Output::Verified {
                     page_id,
                     checksum: page.stored_checksum(),
@@ -245,7 +251,7 @@ impl<S: Storage> Database<S> {
                 } else {
                     parse_num(b, "byte")?
                 };
-                self.disk.corrupt(page_id, byte)?;
+                self.pool.disk.corrupt(page_id, byte)?;
                 Ok(Output::Message {
                     text: format!(
                         "flipped bits in byte {byte} of page {page_id}; run `verify {page_id}`"
@@ -269,8 +275,73 @@ impl<S: Storage> Database<S> {
                     text: text.trim_end().into(),
                 })
             }
+            "pool" => {
+                if !rest.is_empty() {
+                    self.pool.resize(parse_num(rest, "frame count")?)?;
+                }
+                let v = self.pool.view();
+                let mut text = format!(
+                    "buffer pool: {} frames, clock hand at frame {}\n",
+                    v.frames.len(),
+                    v.hand
+                );
+                for f in &v.frames {
+                    text.push_str(&match f.page_id {
+                        Some(p) => format!(
+                            "  frame {:>2}: page {:>3}{}{}{}\n",
+                            f.frame,
+                            p,
+                            if f.dirty { "  dirty" } else { "" },
+                            if f.ref_bit { "  ref" } else { "" },
+                            if f.pins > 0 {
+                                format!("  pinned×{}", f.pins)
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        None => format!("  frame {:>2}: empty\n", f.frame),
+                    });
+                }
+                let st = v.stats;
+                let total = st.hits + st.misses;
+                text.push_str(&format!(
+                    "hits {} · misses {} · hit rate {}% · evictions {} · disk writes {} (changes kept in memory: {})",
+                    st.hits,
+                    st.misses,
+                    (st.hits * 100).checked_div(total).unwrap_or(0),
+                    st.evictions,
+                    st.writes,
+                    st.writes_deferred
+                ));
+                Ok(Output::Message { text })
+            }
+            "flush" | "checkpoint" => {
+                let n = self.pool.flush_all()?;
+                Ok(Output::Message {
+                    text: format!("wrote {n} dirty page(s) to disk"),
+                })
+            }
+            "scan" => {
+                let n = self.pool.disk.num_pages()?;
+                let (mut rows, mut hits) = (0usize, 0u64);
+                let before = self.pool.view().stats;
+                for id in 0..n {
+                    let page = self.pool.fetch(id)?;
+                    rows += page.slots().filter(|s| s.live).count();
+                    self.pool.unpin(id);
+                }
+                let after = self.pool.view().stats;
+                hits += after.hits - before.hits;
+                Ok(Output::Message {
+                    text: format!(
+                        "scanned {n} page(s), {rows} live row(s): {hits} from memory, {} from disk",
+                        after.misses - before.misses
+                    ),
+                })
+            }
             "reset" => {
-                self.disk.reset()?;
+                self.pool.clear();
+                self.pool.disk.reset()?;
                 Ok(Output::Message {
                     text: "all pages deleted".into(),
                 })
@@ -288,44 +359,45 @@ impl<S: Storage> Database<S> {
                 max: MAX_TUPLE_SIZE,
             });
         }
-        let num_pages = self.disk.num_pages()?;
+        let num_pages = self.pool.disk.num_pages()?;
         let mut page = match target {
-            Some(id) => self.disk.read(id)?,
-            None if num_pages == 0 => self.disk.allocate()?,
+            Some(id) => self.pool.fetch(id)?,
+            None if num_pages == 0 => self.pool.allocate()?,
             None => {
-                let last = self.disk.read(num_pages - 1)?;
+                let last = self.pool.fetch(num_pages - 1)?;
                 let needed = last.space_needed(tuple.len());
                 if needed <= last.free_space() {
                     last
                 } else {
-                    self.disk.events.emit(Event::PageFull {
+                    self.pool.disk.events.emit(Event::PageFull {
                         page_id: last.id(),
                         needed: needed as u16,
                         free: last.free_space() as u16,
                     });
-                    self.disk.allocate()?
+                    self.pool.unpin(last.id());
+                    self.pool.allocate()?
                 }
             }
         };
         let page_id = page.id();
         self.last_page = Some(page_id);
-        let info = page.insert_traced(tuple, &mut self.disk.tracer);
-        self.disk.flush_ops(page_id);
+        let info = page.insert_traced(tuple, &mut self.pool.disk.tracer);
+        self.pool.disk.flush_ops(page_id);
         let info = info.inspect_err(|e| {
             if let Error::PageFull { needed, free, .. } = e {
-                self.disk.events.emit(Event::PageFull {
+                self.pool.disk.events.emit(Event::PageFull {
                     page_id,
                     needed: *needed as u16,
                     free: *free as u16,
                 });
             }
         })?;
-        self.disk.events.emit(Event::SlotAllocated {
+        self.pool.disk.events.emit(Event::SlotAllocated {
             page_id,
             slot: info.slot,
             reused: info.reused_slot,
         });
-        self.disk.events.emit(Event::TupleWritten {
+        self.pool.disk.events.emit(Event::TupleWritten {
             page_id,
             slot: info.slot,
             offset: info.offset,
@@ -333,7 +405,7 @@ impl<S: Storage> Database<S> {
             preview: preview(tuple),
         });
         self.emit_header(&page);
-        self.disk.write(&mut page)?;
+        self.pool.write(&page)?;
         Ok(Output::Inserted {
             page_id,
             slot: info.slot,
@@ -343,7 +415,7 @@ impl<S: Storage> Database<S> {
     }
 
     fn emit_header(&mut self, page: &crate::page::Page) {
-        self.disk.events.emit(Event::HeaderUpdated {
+        self.pool.disk.events.emit(Event::HeaderUpdated {
             page_id: page.id(),
             lower: page.lower(),
             upper: page.upper(),
@@ -362,27 +434,49 @@ impl<S: Storage> Database<S> {
 
     /// State of every page, straight from storage, without emitting events.
     pub fn snapshot(&mut self) -> Result<DbSnapshot> {
-        let n = self.disk.num_pages()?;
+        let n = self.pool.disk.num_pages()?;
         let mut pages = Vec::with_capacity(n as usize);
         for id in 0..n {
-            let raw = self.disk.read_raw(id)?;
+            // The buffer pool's copy is the current one; the disk copy may be older.
+            if let Some((bytes, _, dirty)) = self.pool.cached(id) {
+                let mut s = snapshot::summarize(id, bytes);
+                s.checksum_ok |= dirty; // recomputed when it's written
+                pages.push(s);
+                continue;
+            }
+            let raw = self.pool.disk.read_raw(id)?;
             pages.push(snapshot::summarize(id, &raw));
         }
         Ok(DbSnapshot {
-            storage: self.disk.storage_kind(),
+            storage: self.pool.disk.storage_kind(),
             page_size: PAGE_SIZE,
             pages,
+            pool: self.pool.view(),
         })
     }
 
     /// Full detail of one page (including its raw bytes), without emitting events.
     pub fn inspect(&mut self, page_id: PageId) -> Result<PageDetail> {
-        let raw = self.disk.read_raw(page_id)?;
+        if let Some((bytes, frame, dirty)) = self.pool.cached(page_id) {
+            let mut d = snapshot::detail(page_id, bytes);
+            d.frame = Some(frame);
+            d.dirty = dirty;
+            d.summary.checksum_ok |= dirty;
+            return Ok(d);
+        }
+        let raw = self.pool.disk.read_raw(page_id)?;
         Ok(snapshot::detail(page_id, &raw))
     }
 
+    /// Writes every dirty page to disk without recording a command (used when the browser tab closes).
+    pub fn flush_quietly(&mut self) -> Result<()> {
+        self.pool.flush_all()?;
+        self.pool.disk.events.drain();
+        self.pool.disk.sync()
+    }
+
     pub fn sync(&mut self) -> Result<()> {
-        self.disk.sync()
+        self.pool.disk.sync()
     }
 }
 
@@ -517,6 +611,26 @@ mod tests {
         let r = db.execute("verify 0");
         assert!(!r.ok);
         assert!(r.error.unwrap().contains("checksum"));
+        // The buffer pool still holds the good (dirty) copy, and flushing it
+        // overwrites the damaged copy on disk.
+        assert!(db.snapshot().unwrap().pages[0].checksum_ok);
+        assert!(db.execute("flush").ok);
+        assert!(db.execute("verify 0").ok);
+    }
+
+    #[test]
+    fn corruption_of_a_clean_cached_page_shows_up_after_eviction() {
+        let mut db = db();
+        db.execute("insert keep me safe");
+        db.execute("flush");
+        assert!(db.execute("corrupt 0").ok);
+        // Still served from memory: the damage isn't noticed yet.
+        assert!(db.execute("get 0 0").ok);
+        // Dropping the clean page and reading it again catches it.
+        assert!(db.execute("pool 2").ok);
+        let r = db.execute("get 0 0");
+        assert!(!r.ok, "{:?}", r.output);
+        assert!(r.error.unwrap().contains("checksum"));
         assert!(!db.snapshot().unwrap().pages[0].checksum_ok);
     }
 
@@ -588,12 +702,17 @@ mod trace_tests {
         assert!(ops.iter().any(|o| matches!(o,
             MicroOp::Store { what, value, bytes, .. }
                 if *what == slot_store && *value == offset as u64 && *bytes == offset.to_le_bytes())));
-        // Read verifies the checksum, write recomputes it.
-        let crc_runs = ops
-            .iter()
-            .filter(|o| matches!(o, MicroOp::Repeat { .. }))
-            .count();
-        assert_eq!(crc_runs, 2);
+        // The page was already in the buffer pool and the change stays in
+        // memory, so no checksum work at all.
+        let crc_runs = |ops: &[MicroOp]| {
+            ops.iter()
+                .filter(|o| matches!(o, MicroOp::Repeat { .. }))
+                .count()
+        };
+        assert_eq!(crc_runs(&ops), 0);
+        // After emptying the pool, the page is read from disk and verified once.
+        db.execute("pool 4");
+        assert_eq!(crc_runs(&self::ops(&db.execute("insert again"))), 1);
     }
 
     #[test]
@@ -614,5 +733,94 @@ mod trace_tests {
         assert!(ops(&r).iter().any(
             |o| matches!(o, MicroOp::Branch { test, taken: false, .. } if test == "len != 0")
         ));
+    }
+}
+
+/// Random commands against tiny buffer pools, checked against a plain model.
+#[cfg(test)]
+mod pool_model_tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::storage::MemStorage;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+
+    #[test]
+    fn random_workload_matches_model_for_every_pool_size() {
+        for frames in 1..=4 {
+            let mut db = Database::new(MemStorage::new());
+            assert!(db.execute(&format!("pool {frames}")).ok);
+            let mut model: BTreeMap<(u32, u16), String> = BTreeMap::new();
+            let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ frames as u64);
+            for i in 0..1500 {
+                let roll = rng.next(100);
+                let r = if roll < 55 {
+                    let text = format!("v{i}-{}", "x".repeat(rng.next(120) as usize));
+                    let r = db.execute(&format!("insert {text}"));
+                    if let Output::Inserted { page_id, slot, .. } = r.output {
+                        model.insert((page_id, slot), text);
+                    }
+                    r
+                } else if roll < 75 && !model.is_empty() {
+                    let k = *model
+                        .keys()
+                        .nth(rng.next(model.len() as u64) as usize)
+                        .unwrap();
+                    let r = db.execute(&format!("get {} {}", k.0, k.1));
+                    match &r.output {
+                        Output::Tuple { text, .. } => assert_eq!(text, &model[&k]),
+                        o => panic!("get {k:?} gave {o:?}: {:?}", r.error),
+                    }
+                    r
+                } else if roll < 87 && !model.is_empty() {
+                    let k = *model
+                        .keys()
+                        .nth(rng.next(model.len() as u64) as usize)
+                        .unwrap();
+                    model.remove(&k);
+                    db.execute(&format!("delete {} {}", k.0, k.1))
+                } else if roll < 92 {
+                    let n = db.snapshot().unwrap().pages.len() as u64;
+                    db.execute(&format!("compact {}", rng.next(n.max(1))))
+                } else if roll < 95 {
+                    db.execute("flush")
+                } else if roll < 98 {
+                    db.execute("scan")
+                } else {
+                    db.execute(&format!("pool {}", 1 + rng.next(4)))
+                };
+                assert!(
+                    r.ok || r.error.as_deref().unwrap_or("").contains("does not exist"),
+                    "{} failed: {:?}",
+                    r.command,
+                    r.error
+                );
+                let snap = db.snapshot().unwrap();
+                assert!(
+                    snap.pool.frames.iter().all(|f| f.pins == 0),
+                    "pin leaked after {}",
+                    r.command
+                );
+                let live: usize = snap.pages.iter().map(|p| p.live_tuples as usize).sum();
+                assert_eq!(live, model.len(), "after {}", r.command);
+            }
+            // Everything survives being written out and read back through an empty pool.
+            assert!(db.execute("pool 2").ok);
+            for ((p, s), text) in &model {
+                match db.execute(&format!("get {p} {s}")).output {
+                    Output::Tuple { text: t, .. } => assert_eq!(&t, text),
+                    o => panic!("{o:?}"),
+                }
+            }
+        }
     }
 }

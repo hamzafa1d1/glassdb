@@ -23,7 +23,39 @@ export type EngineEvent = { seq: number } & (
   | { type: "ChecksumFailed"; page_id: number; stored: number; computed: number }
   | { type: "PageCorrupted"; page_id: number; byte_offset: number }
   | { type: "Cpu"; page_id: number; op: MicroOp }
+  | { type: "BufferHit"; page_id: number; frame: number }
+  | { type: "BufferMiss"; page_id: number }
+  | { type: "PageLoaded"; page_id: number; frame: number }
+  | { type: "FramePinned"; page_id: number; frame: number; pins: number }
+  | { type: "FrameUnpinned"; page_id: number; frame: number; pins: number }
+  | { type: "FrameDirtied"; page_id: number; frame: number }
+  | { type: "ClockCheck"; frame: number; page_id: number | null; outcome: "pinned" | "second_chance" | "victim"; hand: number }
+  | { type: "PageEvicted"; page_id: number; frame: number; dirty: boolean }
+  | { type: "FrameFlushed"; page_id: number; frame: number }
+  | { type: "PoolResized"; frames: number }
 );
+
+export interface FrameView {
+  frame: number;
+  page_id: number | null;
+  pins: number;
+  dirty: boolean;
+  ref_bit: boolean;
+}
+
+export interface PoolStats {
+  hits: number;
+  misses: number;
+  evictions: number;
+  writes: number;
+  writes_deferred: number;
+}
+
+export interface PoolView {
+  frames: FrameView[];
+  hand: number;
+  stats: PoolStats;
+}
 
 /** One primitive step recorded by the engine (crates/engine/src/trace.rs). */
 export type MicroOp =
@@ -92,12 +124,15 @@ export interface PageDetail extends PageSummary {
   header_size: number;
   slot_size: number;
   bytes: number[];
+  frame: number | null;
+  dirty: boolean;
 }
 
 export interface DbSnapshot {
   storage: string;
   page_size: number;
   pages: PageSummary[];
+  pool: PoolView;
 }
 
 /** One-line text for a command result, like the native CLI prints. */
@@ -159,6 +194,30 @@ export function describeEvent(e: EngineEvent): string {
       return `bits flipped in byte ${e.byte_offset} of page ${e.page_id}`;
     case "Cpu":
       return describeOp(e.op);
+    case "BufferHit":
+      return `page ${e.page_id} found in frame ${e.frame}: no disk read`;
+    case "BufferMiss":
+      return `page ${e.page_id} is not in the pool: read it from disk`;
+    case "PageLoaded":
+      return `page ${e.page_id} loaded into frame ${e.frame}`;
+    case "FramePinned":
+      return `pin page ${e.page_id} (frame ${e.frame}, pins ${e.pins})`;
+    case "FrameUnpinned":
+      return `unpin page ${e.page_id} (frame ${e.frame}, pins ${e.pins})`;
+    case "FrameDirtied":
+      return `page ${e.page_id} is dirty: changed in memory, not on disk yet`;
+    case "ClockCheck":
+      return e.outcome === "pinned"
+        ? `clock: frame ${e.frame} is pinned, skip`
+        : e.outcome === "second_chance"
+          ? `clock: frame ${e.frame} was used recently, clear its bit (second chance)`
+          : `clock: frame ${e.frame} is the victim`;
+    case "PageEvicted":
+      return `evict page ${e.page_id} from frame ${e.frame}${e.dirty ? " (dirty: written to disk first)" : " (clean: just dropped)"}`;
+    case "FrameFlushed":
+      return `flushed page ${e.page_id} (frame ${e.frame}) to disk`;
+    case "PoolResized":
+      return `buffer pool rebuilt with ${e.frames} frames`;
   }
 }
 

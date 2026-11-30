@@ -11,8 +11,10 @@
 //! * [`page`]: the 8 KB slotted page
 //! * [`storage`]: where pages physically live
 //! * [`disk`]: whole-page reads and writes with checksums
+//! * [`buffer`]: the buffer pool caching pages in memory (Phase 2)
 //! * [`db`]: the command interface front ends talk to
 
+pub mod buffer;
 pub mod db;
 pub mod disk;
 pub mod error;

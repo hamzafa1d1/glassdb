@@ -70,6 +70,10 @@ async function handleRequest(req: WorkerRequest) {
       case "inspect":
         data = JSON.parse(need().inspect(req.pageId));
         break;
+      case "flush":
+        need().flush();
+        data = null;
+        break;
     }
     reply = { id: req.id, ok: true, data };
   } catch (err) {

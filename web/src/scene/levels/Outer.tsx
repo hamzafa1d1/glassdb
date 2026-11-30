@@ -57,7 +57,7 @@ export function DbLevel() {
         onClick={(e) => {
           e.stopPropagation();
           document.body.style.cursor = "";
-          go({ level: "disk" });
+          go({ level: "pool" });
         }}
       >
         <boxGeometry args={[2.6, 3.2, 2.6]} />
@@ -75,7 +75,7 @@ export function DbLevel() {
         </span>
       </Label>
       <Label position={[0, -0.45, 0]} className="label3d hint">
-        an engine (top) and its pages (bottom) · click to open
+        an engine (top), a memory cache and its pages (bottom) · click to open
       </Label>
     </group>
   );
@@ -96,6 +96,8 @@ function PageBox({ page, x }: { page: VPage; x: number }) {
   const fillH = Math.max((pct / 100) * (BOX_H - 0.2), 0.02);
   const broken = !page.checksumOk || !page.valid;
   const live = page.slots.filter((s) => s.live).length;
+  const frame = useDb((s) => s.pool.frames.findIndex((f) => f.pageId === page.pageId));
+  const dirty = useDb((s) => s.pool.frames.some((f) => f.pageId === page.pageId && f.dirty));
   const shell = useRef<Mesh>(null);
   useAnchor(`page:${page.pageId}`, shell);
 
@@ -135,6 +137,9 @@ function PageBox({ page, x }: { page: VPage; x: number }) {
         <b>page {page.pageId}</b>
         <span>
           {live}/{slotCount(page)} rows · {pct}%
+        </span>
+        <span className={dirty ? "cache dirty" : frame >= 0 ? "cache" : "cache off"}>
+          {frame >= 0 ? `in frame ${frame}${dirty ? " · dirty" : ""}` : "not in memory"}
         </span>
       </Label>
     </group>

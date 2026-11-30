@@ -16,6 +16,13 @@ export interface Say {
 
 export type TopicId =
   | "db"
+  | "pool"
+  | "frame"
+  | "empty_frame"
+  | "dirty_frame"
+  | "pin"
+  | "ref_bit"
+  | "clock_hand"
   | "engine"
   | "disk"
   | "page"
@@ -49,6 +56,48 @@ export const TOPICS: Record<TopicId, Say> = {
     what: "The whole system, seen from the outside: a box you send text commands to.",
     does: "Takes commands like insert, get and delete, and answers them.",
     why: "Programs shouldn't care how data is laid out. They talk to one interface, and the engine hides the rest.",
+  },
+  pool: {
+    title: "The buffer pool",
+    what: "A fixed number of memory slots (frames), each able to hold one 8 KB page.",
+    does: "Every page the engine needs goes through here. If it's already in a frame (a hit), no disk read is needed. If not (a miss), it's read into a frame.",
+    why: "Memory is thousands of times faster than storage. Keeping the pages used most often in memory is the biggest speed-up a database has. PostgreSQL calls this shared_buffers.",
+  },
+  frame: {
+    title: "A frame",
+    what: "One memory slot of the buffer pool, holding a copy of one page.",
+    does: "The engine reads and changes the page here, in memory. Click it to open the page.",
+    why: "Working on an in-memory copy means many changes can happen before a single disk write.",
+  },
+  empty_frame: {
+    title: "An empty frame",
+    what: "A frame with no page in it yet.",
+    does: "The next miss uses it without evicting anything.",
+    why: "The pool fills empty frames first; eviction only starts once every frame is taken.",
+  },
+  dirty_frame: {
+    title: "A dirty page",
+    what: "A page changed in memory but not yet written to disk.",
+    does: "It's written back when its frame is needed for another page (eviction) or on flush.",
+    why: "Writing on every change would mean a disk write per insert. Deferring lets dozens of changes share one write. The risk: a crash loses unflushed changes, which is what the write-ahead log (phase 9) fixes.",
+  },
+  pin: {
+    title: "Pins",
+    what: "A counter of how many operations are using the page right now.",
+    does: "A pinned page can never be evicted. Pins are released when the command finishes.",
+    why: "Evicting a page while code is still reading or changing it would corrupt the operation.",
+  },
+  ref_bit: {
+    title: "Reference bit",
+    what: "One bit per frame, set to 1 whenever the page is used.",
+    does: "When the clock hand passes, a 1 is cleared to 0 instead of evicting: a second chance. A frame still at 0 next time around gets evicted.",
+    why: "It approximates \"evict the least recently used page\" with one bit per frame, instead of keeping an exact usage order.",
+  },
+  clock_hand: {
+    title: "The clock hand",
+    what: "A pointer that sweeps round the frames when a free frame is needed.",
+    does: "Skips pinned frames, clears reference bits that are set, and evicts the first unpinned frame whose bit is already 0.",
+    why: "It's cheap (no sorting, no timestamps) and good at keeping popular pages. PostgreSQL's buffer manager uses this \"clock sweep\" too.",
   },
   engine: {
     title: "The engine",
@@ -208,6 +257,7 @@ export const TOPICS: Record<TopicId, Say> = {
 
 export const LEVEL_TOPIC: Record<Level, TopicId> = {
   db: "db",
+  pool: "pool",
   disk: "disk",
   page: "page",
   row: "row",
@@ -233,13 +283,13 @@ export function sayEvent(e: EngineEvent): Say | null {
       return {
         title: `Reading page ${e.page_id}`,
         does: `I load all 8 KB of page ${e.page_id} from the file, then recompute its checksum: ${e.checksum_ok ? "it matches, the page is intact" : "it does NOT match"}.`,
-        why: "There's no memory cache yet, so every command goes to storage. Phase 2 (the buffer pool) fixes that.",
+        why: "It wasn't in the buffer pool (a miss), so it has to come from storage. The checksum catches damage on the way in.",
       };
     case "PageWritten":
       return {
         title: `Writing page ${e.page_id}`,
         does: `I recompute the checksum (${hex32(e.checksum)}) and write the whole 8 KB page back.`,
-        why: "Writing whole pages keeps the checksum and the data in step. Storage writes blocks anyway.",
+        why: "Only dirty pages are written, and only when evicted or flushed. Writing whole pages keeps the checksum and the data in step.",
       };
     case "PageAllocated":
       return {
@@ -302,7 +352,55 @@ export function sayEvent(e: EngineEvent): Say | null {
         why: "This simulates a failing disk. Now verify the page and watch me catch it.",
       };
     case "StorageReset":
-      return { title: "Reset", does: "Every page is gone. The file is empty." };
+      return { title: "Reset", does: "Every page is gone. The file is empty, and so are the frames." };
+    case "BufferHit":
+      return {
+        title: "Hit!",
+        does: `Page ${e.page_id} is already in frame ${e.frame}, so I use it straight from memory and set its reference bit.`,
+        why: "No disk read at all. This is the whole point of the buffer pool.",
+      };
+    case "BufferMiss":
+      return {
+        title: "Miss",
+        does: `Page ${e.page_id} isn't in any frame, so I need a free frame and a disk read.`,
+        why: "Misses are what make databases slow; a good pool keeps them rare.",
+      };
+    case "ClockCheck":
+      return e.outcome === "pinned"
+        ? { title: "Skip: pinned", does: `Frame ${e.frame} is in use right now, so the hand moves on.`, why: "A page that's being used can't be thrown out." }
+        : e.outcome === "second_chance"
+          ? {
+              title: "Second chance",
+              does: `Frame ${e.frame}'s reference bit was 1: I clear it to 0 and move on.`,
+              why: "It was used recently, so it gets one more lap before it can be evicted.",
+            }
+          : {
+              title: "Victim found",
+              does: `Frame ${e.frame}'s bit is already 0: nobody used page ${e.page_id} since the hand last passed. It gets evicted.`,
+              why: "Pages not used for a whole lap are the least likely to be needed soon.",
+            };
+    case "PageEvicted":
+      return {
+        title: `Evicting page ${e.page_id}`,
+        does: e.dirty ? `It's dirty, so I write it to disk first, then free frame ${e.frame}.` : `It's clean (identical to the disk copy), so I just drop it from frame ${e.frame}. No write needed.`,
+        why: e.dirty ? "Changes made in memory must reach the disk before the copy is thrown away." : "Clean pages are free to evict: the disk already has them.",
+      };
+    case "PageLoaded":
+      return { title: `Page ${e.page_id} → frame ${e.frame}`, does: "The page read from disk now lives in this frame.", why: "Next time it's needed, it's a hit." };
+    case "FramePinned":
+      return { title: "Pin", does: `Page ${e.page_id} is in use (pins: ${e.pins}).`, why: "While pinned, the clock hand can't evict it." };
+    case "FrameUnpinned":
+      return { title: "Unpin", does: `Done with page ${e.page_id} (pins: ${e.pins}).`, why: e.pins === 0 ? "Now it may be evicted if its frame is needed." : "Someone else is still using it." };
+    case "FrameDirtied":
+      return {
+        title: "Dirty",
+        does: `Page ${e.page_id} changed in frame ${e.frame}. The disk still has the old version.`,
+        why: "The write is deferred until eviction or flush, so many changes can share one disk write.",
+      };
+    case "FrameFlushed":
+      return { title: "Flushed", does: `Page ${e.page_id} was written to disk and stays in frame ${e.frame}, now clean.`, why: "Flushing makes the disk copy current without giving up the fast in-memory copy." };
+    case "PoolResized":
+      return { title: `${e.frames} frames`, does: "I wrote every dirty page, emptied the pool and rebuilt it.", why: "Fewer frames means more misses and evictions. Try `scan` with 1 frame vs 8." };
     default:
       return null;
   }
