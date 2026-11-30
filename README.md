@@ -30,6 +30,15 @@ CPU level it explains each step. Glim also points: an arm and a glowing line
 lead from Glim to the exact 3D part being explained. Click Glim to hide or
 show the bubble.
 
+**Slow motion** (🐢, on by default): when you run `insert`, `get`, `delete` or
+`verify`, the camera flies to the page and the command replays one engine step
+at a time. Markers show `lower`, `upper`, the new row's `offset` and the slot
+entry's address; a bracket shows the free space; a ghost shows where the row
+will land; a scan line sweeps the page while the checksum is computed; and a
+card shows each equation (`offset = upper − len = 7824 − 11 = 7813`) with every
+value computed so far. The page itself only changes when the engine's own
+events are reached. Space pauses, ← → step.
+
 Sounds are synthesized live with the Web Audio API (no audio files): zooming,
 page reads and writes, inserts, deletes, the checksum alarm, each CPU step, and
 Glim's voice. The 🔊 button at the top mutes them.

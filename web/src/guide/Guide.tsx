@@ -11,6 +11,7 @@ import { LEVEL_NAME } from "../nav";
 import { useDb } from "../store";
 import type { Object3D } from "three";
 
+import { movieAnchor } from "../model/calc";
 import { eventAnchor, levelAnchor, opAnchor } from "./anchors";
 import { LEVEL_TOPIC, sayEvent, sayOp, TOPICS, type Say } from "./topics";
 
@@ -30,6 +31,7 @@ function useSay(): { say: Say; source: "hover" | "cpu" | "event" | "level"; targ
   const narrate = useDb((s) => s.narrate);
   const trace = useDb((s) => s.cpuTrace);
   const step = useDb((s) => s.cpuStep);
+  const movie = useDb((s) => s.movie);
   const [, tick] = useState(0);
 
   // Re-render once an event's explanation should expire.
@@ -40,6 +42,15 @@ function useSay(): { say: Say; source: "hover" | "cpu" | "event" | "level"; targ
   }, [current, currentAt]);
 
   if (hover) return { say: { ...TOPICS[hover.topic], detail: hover.detail }, source: "hover", target: hover.object ? { object: hover.object } : null };
+
+  if (movie && focus.level === "page") {
+    const s = movie.trace.steps[movie.step];
+    if (s) {
+      const key = movieAnchor(s);
+      const say = s.kind === "op" ? sayOp(s.op) : (sayEvent(s.event) ?? { title: "Engine step", does: s.text });
+      return { say, source: "cpu", target: key ? { key } : null };
+    }
+  }
 
   if (focus.level === "cpu" && trace) {
     const s = trace.steps[step];
@@ -107,6 +118,7 @@ export function Guide() {
   const open = useDb((s) => s.guideOpen);
   const narrate = useDb((s) => s.narrate);
   const focus = useDb((s) => s.focus);
+  const movie = useDb((s) => s.movie);
   const { say, source, target } = useSay();
   const targetKey = target?.key ?? (target?.object ? target.object.uuid : "");
   useEffect(() => {
@@ -132,7 +144,7 @@ export function Guide() {
         <div className={`bubble ${source}`} key={key}>
           <div className="bubble-head">
             <b>{say.title}</b>
-            <span className="tag">{source === "hover" ? "you're pointing at" : source === "level" ? `${LEVEL_NAME[focus.level]} level` : source === "cpu" ? "this step" : "happening now"}</span>
+            <span className="tag">{source === "hover" ? "you're pointing at" : source === "level" ? `${LEVEL_NAME[focus.level]} level` : source === "cpu" ? (movie ? "slow motion" : "this step") : "happening now"}</span>
           </div>
           {say.detail && <div className="detail">{say.detail}</div>}
           {say.what && (

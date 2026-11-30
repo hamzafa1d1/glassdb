@@ -10,6 +10,7 @@ import { useDb } from "../../store";
 import { GlowBox, Label } from "../common";
 import { layoutPage, PAGE_H, PAGE_W, slotColor } from "../layout";
 import { PageBlock } from "../PageBlock";
+import { CalcOverlay } from "./CalcOverlay";
 
 function Loading() {
   return (
@@ -25,6 +26,7 @@ export function PageLevel({ pageId }: { pageId: number }) {
   const page = useDb((s) => s.pages[pageId]);
   const scaleMode = useDb((s) => s.scaleMode);
   const go = useDb((s) => s.go);
+  const filming = useDb((s) => s.movie !== null);
   const layout = useMemo(() => (page ? layoutPage(page, scaleMode) : null), [page, scaleMode]);
   if (!page || !layout) return <Loading />;
 
@@ -41,6 +43,9 @@ export function PageLevel({ pageId }: { pageId: number }) {
         onSlot={(slot) => go({ level: "row", pageId, slot })}
         onHeader={() => go({ level: "bytes", pageId, slot: null })}
       />
+      <CalcOverlay page={page} />
+      {!filming && (
+        <>
       <Label position={[ax, y(0.08), 0]} className="label3d annot">
         header · 24 B ▸
       </Label>
@@ -56,6 +61,8 @@ export function PageLevel({ pageId }: { pageId: number }) {
         <Label position={[ax, y((firstRow.d0 + PAGE_H) / 2), 0]} className="label3d annot">
           rows ↑ ▸
         </Label>
+      )}
+        </>
       )}
     </group>
   );

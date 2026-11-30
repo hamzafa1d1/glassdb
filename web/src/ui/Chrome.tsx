@@ -121,6 +121,60 @@ const SPEEDS = [
   { label: "fast", ms: 40 },
 ];
 
+const MOVIE_SPEEDS = [
+  { label: "🐢 very slow", ms: 2600 },
+  { label: "slow", ms: 1300 },
+  { label: "quick", ms: 450 },
+];
+
+export function MovieBar() {
+  const movie = useDb((s) => s.movie);
+  const ms = useDb((s) => s.movieMs);
+  const go = useDb((s) => s.movieGo);
+  const finish = useDb((s) => s.movieFinish);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const m = useDb.getState().movie;
+      if (!m || (e.target as HTMLElement).tagName === "INPUT") return;
+      if (e.key === "ArrowRight") useDb.getState().movieGo(m.step + 1);
+      if (e.key === "ArrowLeft") useDb.getState().movieGo(m.step - 1);
+      if (e.key === " ") {
+        useDb.setState({ movie: { ...m, playing: !m.playing } });
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  if (!movie) return null;
+  const n = movie.trace.steps.length;
+  const setPlaying = (playing: boolean) => useDb.setState({ movie: { ...movie, playing } });
+  return (
+    <div className="pill movie">
+      <span className="rec">● slow motion</span>
+      <button onClick={() => go(movie.step - 1)} title="Previous step (←)">◀</button>
+      <button className="primary" onClick={() => setPlaying(!movie.playing)} title="Play / pause (space)">
+        {movie.playing ? "❚❚" : "▶"}
+      </button>
+      <button onClick={() => go(movie.step + 1)} title="Next step (→)">▶</button>
+      <span className="progress">
+        <i style={{ width: `${((movie.step + 1) / n) * 100}%` }} />
+      </span>
+      <span className="left">
+        {movie.step + 1}/{n}
+      </span>
+      {MOVIE_SPEEDS.map((s) => (
+        <button key={s.label} className={ms === s.ms ? "on" : ""} onClick={() => useDb.setState({ movieMs: s.ms })}>
+          {s.label}
+        </button>
+      ))}
+      <button onClick={finish} title="Jump to the end">
+        finish ⏭
+      </button>
+    </div>
+  );
+}
+
 export function PlaybackPill() {
   const queue = useDb((s) => s.queue.length);
   const current = useDb((s) => s.current);
@@ -130,7 +184,8 @@ export function PlaybackPill() {
   const skip = useDb((s) => s.skip);
   const speedMs = useDb((s) => s.speedMs);
   const setSpeed = useDb((s) => s.setSpeed);
-  if (queue === 0 && playing) return null;
+  const filming = useDb((s) => s.movie !== null);
+  if ((queue === 0 && playing) || filming) return null;
   return (
     <div className="pill">
       <button onClick={() => setPlaying(!playing)} title={playing ? "Pause" : "Play"}>
@@ -163,8 +218,16 @@ export function Settings() {
   const showLog = useDb((s) => s.showLog);
   const setShowLog = useDb((s) => s.setShowLog);
   const [mute, setMute] = useState(isMuted());
+  const slowmo = useDb((s) => s.slowmo);
   return (
     <div className="settings">
+      <button
+        className={`slowmo ${slowmo ? "on" : ""}`}
+        onClick={() => useDb.setState({ slowmo: !slowmo })}
+        title="Slow motion: replay insert / get / delete / verify step by step on the page"
+      >
+        🐢 slow-mo {slowmo ? "on" : "off"}
+      </button>
       <button
         className="sound"
         onClick={() => {

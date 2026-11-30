@@ -55,6 +55,11 @@ interface State {
   cpuTrace: Trace | null;
   cpuStep: number;
 
+  /** Slow motion: replay traced commands step by step on the page. */
+  slowmo: boolean;
+  movie: { trace: Trace; step: number; playing: boolean; applied: number } | null;
+  movieMs: number;
+
   consoleLines: ConsoleLine[];
   lastResult: ConsoleLine | null;
   busy: boolean;
@@ -80,6 +85,10 @@ interface State {
   refreshDetail: () => Promise<void>;
   setCpu: (trace: Trace | null, step?: number) => void;
   setCpuStep: (step: number) => void;
+  startMovie: (trace: Trace) => void;
+  movieGo: (step: number) => void;
+  movieFinish: () => void;
+  applyUpTo: (seq: number) => void;
   setShowLog: (v: boolean) => void;
   setHover: (topic: TopicId | null, detail?: string, object?: Object3D) => void;
   print: (line: ConsoleLine) => void;
@@ -96,6 +105,7 @@ const MARKED: EngineEvent["type"][] = [
   "TupleWritten",
   "TupleDeleted",
   "SlotAllocated",
+  "HeaderUpdated",
   "PageFull",
   "ChecksumFailed",
 ];
@@ -133,6 +143,9 @@ export const useDb = create<State>((set, get) => ({
   rowTraces: {},
   cpuTrace: null,
   cpuStep: 0,
+  slowmo: true,
+  movie: null,
+  movieMs: 1300,
   consoleLines: [],
   lastResult: null,
   busy: false,
@@ -201,6 +214,7 @@ export const useDb = create<State>((set, get) => ({
         // At the CPU level, a traced command replaces what is shown.
         ...(trace && s.focus.level === "cpu" ? { cpuTrace: trace, cpuStep: 0 } : {}),
       }));
+      if (trace && get().slowmo && get().focus.level !== "cpu") get().startMovie(trace);
     } catch (err) {
       const line: ConsoleLine = { kind: "err", text: String(err) };
       get().print(line);
@@ -291,6 +305,56 @@ export const useDb = create<State>((set, get) => ({
   },
 
   setCpu: (cpuTrace, cpuStep = 0) => set({ cpuTrace, cpuStep }),
+
+  applyUpTo: (seq) => {
+    let { queue, pages, history } = get();
+    let cur: EngineEvent | null = null;
+    while (queue.length && queue[0].seq <= seq) {
+      const ev = queue[0];
+      queue = queue.slice(1);
+      pages = applyEvent(pages, ev);
+      history = [...history, ev];
+      cur = ev;
+    }
+    if (cur) {
+      playEvent(cur, false);
+      set({ queue, pages, history: history.slice(-MAX_HISTORY), current: cur, currentAt: performance.now() });
+    }
+  },
+
+  startMovie: (trace) => {
+    const first = trace.steps.find((s) => s.pageId !== null);
+    const pageId = first?.pageId ?? 0;
+    set({ movie: { trace, step: -1, playing: true, applied: -1 } });
+    get().movieGo(0);
+    const f = get().focus;
+    if (!(f.level === "page" && f.pageId === pageId)) get().go({ level: "page", pageId });
+  },
+
+  movieGo: (step) => {
+    const m = get().movie;
+    if (!m) return;
+    const next = Math.max(0, Math.min(step, m.trace.steps.length - 1));
+    // The page model only moves forward: engine events are applied when their marker is reached.
+    let applied = m.applied;
+    for (let i = applied + 1; i <= next; i++) {
+      const s = m.trace.steps[i];
+      if (s.kind === "mark") get().applyUpTo(s.event.seq);
+      applied = i;
+    }
+    if (next !== m.step) {
+      const s = m.trace.steps[next];
+      playOp(s.kind === "op" ? s.op : null);
+    }
+    set({ movie: { ...m, step: next, applied: Math.max(applied, m.applied) } });
+  },
+
+  movieFinish: () => {
+    if (!get().movie) return;
+    get().applyUpTo(Number.MAX_SAFE_INTEGER);
+    set({ movie: null });
+    get().reconcile();
+  },
   setCpuStep: (cpuStep) => {
     const trace = get().cpuTrace;
     const n = trace?.steps.length ?? 0;

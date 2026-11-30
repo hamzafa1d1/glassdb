@@ -19,7 +19,7 @@ interface Shot {
   offset: [number, number, number];
 }
 
-function shotFor(f: Focus, pageCount: number): Shot {
+function shotFor(f: Focus, pageCount: number, filming: boolean): Shot {
   switch (f.level) {
     case "db":
       return { target: [0, 1.6, 0], offset: [2.2, 1.4, 7.2] };
@@ -29,7 +29,7 @@ function shotFor(f: Focus, pageCount: number): Shot {
       return { target: [((n - 1) * DISK_SPACING) / 2, 2.2, 0], offset: [0, 1.6, dist] };
     }
     case "page":
-      return { target: [0.2, 0, 0], offset: [1.0, 0.9, 8.4] };
+      return filming ? { target: [2.1, 0, 0], offset: [0.4, 0.5, 10.2] } : { target: [0.2, 0, 0], offset: [1.0, 0.9, 8.4] };
     case "row":
       return { target: [-0.5, 0.4, 0], offset: [0, 0.5, 7] };
     case "bytes":
@@ -45,14 +45,15 @@ function shotFor(f: Focus, pageCount: number): Shot {
 function CameraRig() {
   const focus = useDb((s) => s.focus);
   const pageCount = useDb((s) => Object.keys(s.pages).length);
+  const filming = useDb((s) => s.movie !== null);
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as { target: Vector3; update(): void } | null;
   const flight = useRef<{ t: number; fromPos: Vector3; fromTarget: Vector3; toPos: Vector3; toTarget: Vector3 } | null>(null);
-  const key = JSON.stringify(focus) + (focus.level === "disk" ? pageCount : "");
+  const key = JSON.stringify(focus) + (focus.level === "disk" ? pageCount : "") + (focus.level === "page" && filming ? "film" : "");
 
   useEffect(() => {
     if (!controls) return;
-    const shot = shotFor(focus, pageCount);
+    const shot = shotFor(focus, pageCount, filming);
     const toTarget = new Vector3(...shot.target);
     flight.current = {
       t: 0,
