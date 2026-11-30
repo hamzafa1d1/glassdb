@@ -1,0 +1,21 @@
+insert hello
+insert world
+fill 40
+delete 0 2
+delete 0 5
+delete 0 6
+insert @0 reuses-a-dead-slot
+compact 0
+fill 400
+delete 1 0
+delete 1 1
+compact 1
+insert @0 x
+get 0 0
+corrupt 0 8190
+verify 0
+insert @1 after corruption
+newpage
+insert @3 last page
+reset
+insert fresh start

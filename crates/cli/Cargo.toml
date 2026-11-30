@@ -1,0 +1,14 @@
+[package]
+name = "glassdb-cli"
+description = "Native GlassDB shell, backed by a real file."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "glassdb"
+path = "src/main.rs"
+
+[dependencies]
+glassdb-engine = { path = "../engine" }
+serde_json.workspace = true
