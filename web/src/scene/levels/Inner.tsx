@@ -5,6 +5,7 @@ import { useMemo } from "react";
 
 import { hex8, HEADER_SIZE, SLOT_SIZE, type PageDetail } from "../../engine/types";
 import { charOf, fieldAt, HEADER_FIELDS, readLE, slotEntry, textOf } from "../../model/fields";
+import { HEADER_FIELD_TOPIC, type TopicId } from "../../guide/topics";
 import { useDb } from "../../store";
 import { GlowBox, Label } from "../common";
 import { layoutPage, PAGE_H, PAGE_W, slotColor } from "../layout";
@@ -86,11 +87,11 @@ export function RowLevel({ pageId, slot }: { pageId: number; slot: number }) {
       <Label position={[-1.6, 2.05, 0]} className="label3d dim">
         slot[{slot}] entry · address {addr}
       </Label>
-      <GlowBox size={[1.5, 0.55, 0.4]} position={[-2.4, 1.4, 0]} color="#5fa8ff" glow={0.2} onClick={down} />
+      <GlowBox size={[1.5, 0.55, 0.4]} position={[-2.4, 1.4, 0]} color="#5fa8ff" glow={0.2} onClick={down} topic="slot_offset" detail={`offset = ${s.offset}`} />
       <Label position={[-2.4, 1.4, 0.3]} className="label3d cell">
         offset = {s.offset}
       </Label>
-      <GlowBox size={[1.5, 0.55, 0.4]} position={[-0.8, 1.4, 0]} color="#c77dff" glow={0.2} onClick={down} />
+      <GlowBox size={[1.5, 0.55, 0.4]} position={[-0.8, 1.4, 0]} color="#c77dff" glow={0.2} onClick={down} topic="slot_len" detail={`len = ${s.len}`} />
       <Label position={[-0.8, 1.4, 0.3]} className="label3d cell">
         len = {s.len}
       </Label>
@@ -111,7 +112,7 @@ export function RowLevel({ pageId, slot }: { pageId: number; slot: number }) {
       />
 
       {/* the row's bytes */}
-      <GlowBox size={[width, 0.7, 0.5]} position={[0, -0.6, 0]} color={color} glow={0.25} onClick={down} />
+      <GlowBox size={[width, 0.7, 0.5]} position={[0, -0.6, 0]} color={color} glow={0.25} onClick={down} topic="row_bytes" detail={`${s.len} bytes: "${text}"`} />
       <Label position={[0, -0.6, 0.35]} className="label3d rowtext">
         “{text}”
       </Label>
@@ -150,12 +151,21 @@ function ByteCell({
   const focus = useDb((s) => s.focus);
   const slot = "slot" in focus ? focus.slot : null;
   const v = detail.bytes[addr];
+  const f = fieldAt(detail, addr);
+  const topic: TopicId =
+    HEADER_FIELD_TOPIC[f.name] ?? (f.kind === "int" ? "little_endian" : f.kind === "text" ? "ascii" : "byte");
+  const info =
+    f.kind === "int"
+      ? `byte ${addr} = 0x${hex8(v)} · part of ${f.name} = ${f.value}`
+      : `byte ${addr} = 0x${hex8(v)} = ${v} = '${charOf(v)}'`;
   return (
     <group position={[x, y, 0]}>
       <GlowBox
         size={[CELL, CELL, CELL * 0.6]}
         color={color}
         glow={0.15}
+        topic={topic}
+        detail={info}
         onClick={() => go({ level: "bit", pageId: detail.page_id, slot, addr })}
       />
       <Label position={[0, 0, CELL * 0.35]} className="label3d byte">
@@ -288,7 +298,14 @@ export function BitLevel({ pageId, addr }: { pageId: number; addr: number }) {
         const x = (i - 3.5) * 0.7;
         return (
           <group key={b} position={[x, 0, 0]}>
-            <GlowBox size={[0.55, 1.1, 0.4]} position={[0, 0.3, 0]} color={set ? "#ffd84d" : "#38426a"} glow={set ? 0.6 : 0.05} />
+            <GlowBox
+              size={[0.55, 1.1, 0.4]}
+              position={[0, 0.3, 0]}
+              color={set ? "#ffd84d" : "#38426a"}
+              glow={set ? 0.6 : 0.05}
+              topic="bit"
+              detail={`bit ${b} is ${set}, worth ${1 << b} when it's 1`}
+            />
             <Label position={[0, 0.3, 0.3]} className={`label3d bit${set ? "" : " off"}`}>
               {set}
             </Label>

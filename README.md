@@ -23,6 +23,11 @@ each level removes one abstraction (Esc or ↑ goes back up):
 | **Bits** | One byte as 8 bits with their place values |
 | **CPU** | The engine's real steps: registers, ALU, memory. Step through an `insert` and watch `upper − len` become the row's offset, then get split into two bytes and stored |
 
+**Glim**, the little glass block in the bottom-left corner, is your guide.
+Point at any part and Glim explains what it is, what it does and why it's
+built that way. While commands run, Glim narrates each engine event; at the
+CPU level it explains each step. Click Glim to hide or show the bubble.
+
 The CPU level shows primitive operations recorded by the Rust code as it runs
 (`crates/engine/src/trace.rs`), including CRC32 rounds from the engine's own
 checksum implementation. Tracing is on for single-row commands (`insert`, `get`,

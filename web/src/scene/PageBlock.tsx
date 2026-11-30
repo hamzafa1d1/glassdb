@@ -8,6 +8,7 @@ import type { Mesh, MeshStandardMaterial } from "three";
 
 import { describeEvent, pageOf, slotOf } from "../engine/types";
 import { slotCount, type VPage } from "../model/visual";
+import type { TopicId } from "../guide/topics";
 import { useDb } from "../store";
 import { depthOfByte, layoutPage, PAGE_D, PAGE_H, PAGE_W, slotColor, type Band, type TupleBand } from "./layout";
 
@@ -33,6 +34,8 @@ function AnimatedBand({
   highlight = 0,
   onClick,
   onHover,
+  topic,
+  detail,
 }: {
   band: Band;
   width: number;
@@ -42,6 +45,8 @@ function AnimatedBand({
   highlight?: number;
   onClick?: (e: ThreeEvent<MouseEvent>) => void;
   onHover?: (over: boolean) => void;
+  topic?: TopicId;
+  detail?: string;
 }) {
   const ref = useRef<Mesh>(null);
   const targetY = yOf((band.d0 + band.d1) / 2);
@@ -61,8 +66,23 @@ function AnimatedBand({
       position={[0, targetY, 0]}
       scale={[1, targetH, 1]}
       onClick={onClick}
-      onPointerOver={onHover && ((e) => (e.stopPropagation(), onHover(true)))}
-      onPointerOut={onHover && (() => onHover(false))}
+      onPointerOver={
+        onHover || topic
+          ? (e) => {
+              e.stopPropagation();
+              onHover?.(true);
+              if (topic) useDb.getState().setHover(topic, detail);
+            }
+          : undefined
+      }
+      onPointerOut={
+        onHover || topic
+          ? () => {
+              onHover?.(false);
+              if (topic && useDb.getState().hover?.topic === topic) useDb.getState().setHover(null);
+            }
+          : undefined
+      }
     >
       <boxGeometry args={[width, 1, depth]} />
       <meshStandardMaterial
@@ -156,6 +176,8 @@ export function PageBlock({
           })
         }
         onHover={onHeader && ((over) => hover(over ? -1 : null))}
+        topic="header"
+        detail={`lower = ${page.lower}, upper = ${page.upper}`}
       />
 
       {/* slot array: one 4-byte entry per tuple */}
@@ -166,12 +188,22 @@ export function PageBlock({
           width={PAGE_W * 0.94}
           depth={PAGE_D * 0.9}
           color={s.live ? slotColor(s.slot) : "#3a3f4b"}
+          topic="slot_array"
+          detail={`slot ${s.slot} at byte ${24 + s.slot * 4}: ${s.live ? "live" : "deleted (zeroed)"}`}
           highlight={curSlot === s.slot && current?.type === "SlotAllocated" ? 1.5 : pointerSlot === s.slot ? 0.5 : 0}
         />
       ))}
 
       {/* free space */}
-      <AnimatedBand band={layout.free} width={PAGE_W * 0.9} depth={PAGE_D * 0.8} color="#1f8f5a" opacity={0.1} />
+      <AnimatedBand
+        band={layout.free}
+        width={PAGE_W * 0.9}
+        depth={PAGE_D * 0.8}
+        color="#1f8f5a"
+        opacity={0.1}
+        topic="free_space"
+        detail={`${page.upper} − ${page.lower} = ${page.freeSpace} bytes free`}
+      />
 
       {/* tuples and garbage */}
       {layout.segments.map((seg) =>
@@ -192,6 +224,8 @@ export function PageBlock({
               })
             }
             onHover={(over) => hover(over ? seg.slot : null)}
+            topic="row"
+            detail={`(${page.pageId},${seg.slot}): ${seg.len} bytes at offset ${seg.offset}, "${seg.preview}"`}
           />
         ) : (
           <AnimatedBand
@@ -201,6 +235,8 @@ export function PageBlock({
             depth={PAGE_D * 0.98}
             color="#5b2b2b"
             opacity={0.85}
+            topic="garbage"
+            detail={`${seg.len} bytes at offset ${seg.offset}`}
             highlight={isCurrent && current?.type === "TupleDeleted" && current.offset === seg.offset ? 1.2 : 0}
           />
         ),

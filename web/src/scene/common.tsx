@@ -6,6 +6,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { Mesh, MeshStandardMaterial } from "three";
 
 import { pageOf, type EngineEvent } from "../engine/types";
+import type { TopicId } from "../guide/topics";
 import { useDb } from "../store";
 
 export const FLASH: Partial<Record<EngineEvent["type"], string>> = {
@@ -43,8 +44,8 @@ export function Label({
   );
 }
 
-/** Pointer-cursor and hover state for clickable meshes. */
-export function useHover() {
+/** Hover state for meshes: pointer cursor if clickable, and tells the guide what's under the pointer. */
+export function useHover(topic?: TopicId, detail?: string, clickable = true) {
   const [hovered, setHovered] = useState(false);
   return {
     hovered,
@@ -52,11 +53,13 @@ export function useHover() {
       onPointerOver: (e: ThreeEvent<PointerEvent>) => {
         e.stopPropagation();
         setHovered(true);
-        document.body.style.cursor = "pointer";
+        if (clickable) document.body.style.cursor = "pointer";
+        if (topic) useDb.getState().setHover(topic, detail);
       },
       onPointerOut: () => {
         setHovered(false);
         document.body.style.cursor = "";
+        if (topic && useDb.getState().hover?.topic === topic) useDb.getState().setHover(null);
       },
     },
   };
@@ -71,6 +74,8 @@ export function GlowBox({
   opacity = 1,
   onClick,
   hoverable = false,
+  topic,
+  detail,
 }: {
   size: [number, number, number];
   position?: [number, number, number];
@@ -79,9 +84,11 @@ export function GlowBox({
   opacity?: number;
   onClick?: () => void;
   hoverable?: boolean;
+  topic?: TopicId;
+  detail?: string;
 }) {
   const ref = useRef<Mesh>(null);
-  const { hovered, bind } = useHover();
+  const { hovered, bind } = useHover(topic, detail, !!onClick);
   useFrame((_, dt) => {
     const mat = ref.current?.material as MeshStandardMaterial | undefined;
     if (!mat) return;
@@ -100,7 +107,7 @@ export function GlowBox({
           onClick();
         })
       }
-      {...(hoverable || onClick ? bind : {})}
+      {...(hoverable || onClick || topic ? bind : {})}
     >
       <boxGeometry args={size} />
       <meshStandardMaterial

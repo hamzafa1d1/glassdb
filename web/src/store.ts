@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { DbClient } from "./engine/client";
 import { describeEvent, describeOutput, type DbSnapshot, type EngineEvent, type MicroOp, type PageDetail } from "./engine/types";
 import { applyEvent, diff, fromSnapshot, type Pages } from "./model/visual";
+import type { TopicId } from "./guide/topics";
 import { focusPage, type Focus } from "./nav";
 
 export type ConsoleLine = { kind: "in" | "out" | "err" | "info"; text: string };
@@ -11,7 +12,7 @@ export type ScaleMode = "magnified" | "true";
 /** One step of a CPU-level trace: a micro-op, or a marker for a higher-level event. */
 export type TraceStep =
   | { kind: "op"; pageId: number; op: MicroOp }
-  | { kind: "mark"; pageId: number | null; text: string; event: EngineEvent["type"] };
+  | { kind: "mark"; pageId: number | null; text: string; event: EngineEvent };
 
 export interface Trace {
   command: string;
@@ -57,6 +58,12 @@ interface State {
   scaleMode: ScaleMode;
   showLog: boolean;
 
+  /** The 3D part under the pointer, for the guide. */
+  hover: { topic: TopicId; detail?: string } | null;
+  /** Guide settings. */
+  guideOpen: boolean;
+  narrate: boolean;
+
   boot: (persist: boolean) => Promise<void>;
   run: (command: string) => Promise<void>;
   go: (focus: Focus) => void;
@@ -69,6 +76,7 @@ interface State {
   setCpu: (trace: Trace | null, step?: number) => void;
   setCpuStep: (step: number) => void;
   setShowLog: (v: boolean) => void;
+  setHover: (topic: TopicId | null, detail?: string) => void;
   print: (line: ConsoleLine) => void;
 }
 
@@ -94,7 +102,7 @@ function toTrace(command: string, ok: boolean, events: EngineEvent[]): Trace | n
   for (const e of events) {
     if (e.type === "Cpu") steps.push({ kind: "op", pageId: e.page_id, op: e.op });
     else if (MARKED.includes(e.type))
-      steps.push({ kind: "mark", pageId: "page_id" in e ? e.page_id : null, text: describeEvent(e), event: e.type });
+      steps.push({ kind: "mark", pageId: "page_id" in e ? e.page_id : null, text: describeEvent(e), event: e });
   }
   return { command, ok, steps };
 }
@@ -125,6 +133,9 @@ export const useDb = create<State>((set, get) => ({
   busy: false,
   scaleMode: "magnified",
   showLog: false,
+  hover: null,
+  guideOpen: true,
+  narrate: true,
 
   print: (line) => set((s) => ({ consoleLines: [...s.consoleLines, line].slice(-MAX_CONSOLE) })),
 
@@ -195,7 +206,8 @@ export const useDb = create<State>((set, get) => ({
 
   go: (focus) => {
     const prevPage = focusPage(get().focus);
-    set({ focus });
+    document.body.style.cursor = "";
+    set({ focus, hover: null });
     if (focus.level === "cpu" && !get().cpuTrace) {
       const own = focus.slot !== null ? get().rowTraces[rowKey(focus.pageId, focus.slot)] : undefined;
       set({ cpuTrace: own ?? get().lastTrace ?? null, cpuStep: 0 });
@@ -270,4 +282,5 @@ export const useDb = create<State>((set, get) => ({
     set({ cpuStep: Math.max(0, Math.min(cpuStep, n - 1)) });
   },
   setShowLog: (showLog) => set({ showLog }),
+  setHover: (topic, detail) => set({ hover: topic ? { topic, detail } : null }),
 }));

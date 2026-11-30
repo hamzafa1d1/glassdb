@@ -5,6 +5,7 @@ import { World } from "./scene/World";
 import { useDb } from "./store";
 import { Breadcrumb, CommandBar, LogDrawer, PlaybackPill, Settings } from "./ui/Chrome";
 import { ContextCard } from "./ui/ContextCard";
+import { Guide } from "./guide/Guide";
 
 /** Plays queued engine events one at a time. */
 function usePlayback() {
@@ -51,6 +52,7 @@ function useKeys() {
 export default function App() {
   const boot = useDb((s) => s.boot);
   const booted = useRef(false);
+  const guideOpen = useDb((s) => s.guideOpen);
   usePlayback();
   useKeys();
 
@@ -61,7 +63,7 @@ export default function App() {
   }, [boot]);
 
   return (
-    <div className="app">
+    <div className={`app${guideOpen ? " guide-open" : ""}`}>
       <div className="stage">
         <World />
       </div>
@@ -73,6 +75,7 @@ export default function App() {
       <ContextCard />
       <LogDrawer />
       <CommandBar />
+      <Guide />
     </div>
   );
 }

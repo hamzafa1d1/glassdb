@@ -13,6 +13,7 @@ const PAGE_CAPACITY = 8192 - 24;
 
 function EngineCore({ position, size = 0.4 }: { position: [number, number, number]; size?: number }) {
   const ref = useRef<Mesh>(null);
+  const { bind } = useHover("engine", undefined, false);
   useFrame((state, dt) => {
     const m = ref.current;
     if (!m) return;
@@ -24,7 +25,7 @@ function EngineCore({ position, size = 0.4 }: { position: [number, number, numbe
     mat.emissiveIntensity += (target - mat.emissiveIntensity) * (1 - Math.exp(-dt * 6));
   });
   return (
-    <mesh ref={ref} position={position}>
+    <mesh ref={ref} position={position} {...bind}>
       <icosahedronGeometry args={[size, 1]} />
       <meshStandardMaterial color="#9b7bff" emissive="#9b7bff" emissiveIntensity={0.3} flatShading />
     </mesh>
@@ -38,7 +39,7 @@ const usedPct = (p: VPage) => Math.round((1 - p.freeSpace / PAGE_CAPACITY) * 100
 export function DbLevel() {
   const pages = useDb((s) => s.pages);
   const go = useDb((s) => s.go);
-  const { hovered, bind } = useHover();
+  const { hovered, bind } = useHover("db");
   const list = Object.values(pages);
   const rows = list.reduce((n, p) => n + p.slots.filter((s) => s.live).length, 0);
   const shown = Math.min(list.length, 10);
@@ -60,7 +61,7 @@ export function DbLevel() {
       </mesh>
       <EngineCore position={[0, 2.35, 0]} size={0.45} />
       {Array.from({ length: shown }, (_, i) => (
-        <GlowBox key={i} size={[1.6, 0.07, 1.2]} position={[0, 0.25 + i * 0.1, 0]} color="#4a5bd6" glow={0.15} />
+        <GlowBox key={i} size={[1.6, 0.07, 1.2]} position={[0, 0.25 + i * 0.1, 0]} color="#4a5bd6" glow={0.15} topic="page" />
       ))}
       <Label position={[0, 3.75, 0]} className="label3d title">
         <b>GlassDB</b>
@@ -85,7 +86,7 @@ const BOX_D = 0.6;
 function PageBox({ page, x }: { page: VPage; x: number }) {
   const go = useDb((s) => s.go);
   const flash = useFlash(page.pageId);
-  const { hovered, bind } = useHover();
+  const { hovered, bind } = useHover("page", `page ${page.pageId}: ${usedPct(page)}% used, starts at byte ${page.pageId * 8192} of the file`);
   const pct = usedPct(page);
   const fillH = Math.max((pct / 100) * (BOX_H - 0.2), 0.02);
   const broken = !page.checksumOk || !page.valid;
@@ -114,7 +115,7 @@ function PageBox({ page, x }: { page: VPage; x: number }) {
         <Edges color={broken ? "#ff4d4d" : hovered ? "#ffffff" : "#56688f"} />
       </mesh>
       {/* header strip */}
-      <GlowBox size={[BOX_W - 0.08, 0.12, BOX_D - 0.08]} position={[0, BOX_H - 0.1, 0]} color="#6c7cff" />
+      <GlowBox size={[BOX_W - 0.08, 0.12, BOX_D - 0.08]} position={[0, BOX_H - 0.1, 0]} color="#6c7cff" topic="header" />
       {/* used space, filling from the bottom */}
       <GlowBox
         size={[BOX_W - 0.12, fillH, BOX_D - 0.12]}
@@ -172,6 +173,7 @@ export function DiskLevel() {
   const n = Math.max(list.length, 1);
   const cx = ((n - 1) * DISK_SPACING) / 2;
   const engineY = BOX_H + 1.7;
+  const { bind: diskBind } = useHover("disk", `${list.length} pages = ${list.length * 8192} bytes`, false);
 
   return (
     <group>
@@ -180,7 +182,7 @@ export function DiskLevel() {
         engine
       </Label>
       <IoPacket engineY={engineY} />
-      <mesh position={[cx, -0.06, 0]}>
+      <mesh position={[cx, -0.06, 0]} {...diskBind}>
         <boxGeometry args={[n * DISK_SPACING + 0.4, 0.1, BOX_D + 1]} />
         <meshStandardMaterial color="#141b2e" />
       </mesh>
