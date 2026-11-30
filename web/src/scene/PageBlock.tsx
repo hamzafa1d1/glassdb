@@ -8,6 +8,7 @@ import type { Mesh, MeshStandardMaterial } from "three";
 
 import { describeEvent, pageOf, slotOf } from "../engine/types";
 import { slotCount, type VPage } from "../model/visual";
+import { useAnchor } from "../guide/anchors";
 import type { TopicId } from "../guide/topics";
 import { useDb } from "../store";
 import { depthOfByte, layoutPage, PAGE_D, PAGE_H, PAGE_W, slotColor, type Band, type TupleBand } from "./layout";
@@ -36,6 +37,7 @@ function AnimatedBand({
   onHover,
   topic,
   detail,
+  anchor,
 }: {
   band: Band;
   width: number;
@@ -47,8 +49,10 @@ function AnimatedBand({
   onHover?: (over: boolean) => void;
   topic?: TopicId;
   detail?: string;
+  anchor?: string;
 }) {
   const ref = useRef<Mesh>(null);
+  useAnchor(anchor, ref);
   const targetY = yOf((band.d0 + band.d1) / 2);
   const targetH = Math.max(band.d1 - band.d0 - 0.006, 0.002);
   useFrame((_, dt) => {
@@ -71,7 +75,7 @@ function AnimatedBand({
           ? (e) => {
               e.stopPropagation();
               onHover?.(true);
-              if (topic) useDb.getState().setHover(topic, detail);
+              if (topic) useDb.getState().setHover(topic, detail, e.object);
             }
           : undefined
       }
@@ -118,6 +122,8 @@ export function PageBlock({
     document.body.style.cursor = v === null ? "" : "pointer";
   };
   const glass = useRef<MeshStandardMaterial>(null);
+  const shell = useRef<Mesh>(null);
+  useAnchor(`page:${page.pageId}`, shell);
 
   const layout = useMemo(() => layoutPage(page, scaleMode), [page, scaleMode]);
   const isCurrent = current !== null && pageOf(current) === page.pageId;
@@ -134,7 +140,7 @@ export function PageBlock({
   });
 
   const broken = !page.checksumOk || !page.valid;
-  const edge = broken ? "#ff4d4d" : isSelected ? "#ffffff" : "#56688f";
+  const edge = broken ? "#ff4d4d" : isSelected ? "#ffffff" : "#3f7f95";
   const selSlot = selectedSlot;
   const pointerSlot = curSlot ?? selSlot ?? hovered;
   const slotBand = layout.slots.find((s) => s.slot === pointerSlot);
@@ -147,11 +153,11 @@ export function PageBlock({
   return (
     <group position={[x, 0, 0]}>
       {/* the page itself */}
-      <mesh position={[0, PAGE_H / 2, 0]}>
+      <mesh ref={shell} position={[0, PAGE_H / 2, 0]}>
         <boxGeometry args={[PAGE_W + 0.08, PAGE_H + 0.08, PAGE_D + 0.08]} />
         <meshStandardMaterial
           ref={glass}
-          color={broken ? "#3a1010" : "#1b2440"}
+          color={broken ? "#3a1010" : "#0f1a24"}
           emissive="#000000"
           transparent
           opacity={0.18}
@@ -178,6 +184,7 @@ export function PageBlock({
         onHover={onHeader && ((over) => hover(over ? -1 : null))}
         topic="header"
         detail={`lower = ${page.lower}, upper = ${page.upper}`}
+        anchor={`header:${page.pageId}`}
       />
 
       {/* slot array: one 4-byte entry per tuple */}
@@ -189,6 +196,7 @@ export function PageBlock({
           depth={PAGE_D * 0.9}
           color={s.live ? slotColor(s.slot) : "#3a3f4b"}
           topic="slot_array"
+          anchor={`slot:${page.pageId}:${s.slot}`}
           detail={`slot ${s.slot} at byte ${24 + s.slot * 4}: ${s.live ? "live" : "deleted (zeroed)"}`}
           highlight={curSlot === s.slot && current?.type === "SlotAllocated" ? 1.5 : pointerSlot === s.slot ? 0.5 : 0}
         />
@@ -225,6 +233,7 @@ export function PageBlock({
             }
             onHover={(over) => hover(over ? seg.slot : null)}
             topic="row"
+            anchor={`row:${page.pageId}:${seg.slot}`}
             detail={`(${page.pageId},${seg.slot}): ${seg.len} bytes at offset ${seg.offset}, "${seg.preview}"`}
           />
         ) : (

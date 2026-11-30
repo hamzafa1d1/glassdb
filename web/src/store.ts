@@ -3,8 +3,11 @@ import { create } from "zustand";
 import { DbClient } from "./engine/client";
 import { describeEvent, describeOutput, type DbSnapshot, type EngineEvent, type MicroOp, type PageDetail } from "./engine/types";
 import { applyEvent, diff, fromSnapshot, type Pages } from "./model/visual";
+import type { Object3D } from "three";
+
 import type { TopicId } from "./guide/topics";
-import { focusPage, type Focus } from "./nav";
+import { playEvent, playOp, sfx } from "./audio/sfx";
+import { focusPage, LEVELS, type Focus } from "./nav";
 
 export type ConsoleLine = { kind: "in" | "out" | "err" | "info"; text: string };
 export type ScaleMode = "magnified" | "true";
@@ -59,7 +62,9 @@ interface State {
   showLog: boolean;
 
   /** The 3D part under the pointer, for the guide. */
-  hover: { topic: TopicId; detail?: string } | null;
+  hover: { topic: TopicId; detail?: string; object?: Object3D } | null;
+  /** What Glim is pointing at: an anchor key or a hovered object. */
+  pointTarget: { key?: string; object?: Object3D } | null;
   /** Guide settings. */
   guideOpen: boolean;
   narrate: boolean;
@@ -76,7 +81,7 @@ interface State {
   setCpu: (trace: Trace | null, step?: number) => void;
   setCpuStep: (step: number) => void;
   setShowLog: (v: boolean) => void;
-  setHover: (topic: TopicId | null, detail?: string) => void;
+  setHover: (topic: TopicId | null, detail?: string, object?: Object3D) => void;
   print: (line: ConsoleLine) => void;
 }
 
@@ -134,6 +139,7 @@ export const useDb = create<State>((set, get) => ({
   scaleMode: "magnified",
   showLog: false,
   hover: null,
+  pointTarget: null,
   guideOpen: true,
   narrate: true,
 
@@ -206,6 +212,11 @@ export const useDb = create<State>((set, get) => ({
 
   go: (focus) => {
     const prevPage = focusPage(get().focus);
+    const from = LEVELS.indexOf(get().focus.level);
+    const to = LEVELS.indexOf(focus.level);
+    if (to > from) sfx.zoomIn();
+    else if (to < from) sfx.zoomOut();
+    else sfx.click();
     document.body.style.cursor = "";
     set({ focus, hover: null });
     if (focus.level === "cpu" && !get().cpuTrace) {
@@ -220,6 +231,7 @@ export const useDb = create<State>((set, get) => ({
     const { queue } = get();
     if (queue.length === 0) return;
     const [ev, ...rest] = queue;
+    playEvent(ev, rest.length > 60 || get().speedMs <= 40);
     set((s) => ({
       queue: rest,
       current: ev,
@@ -233,6 +245,8 @@ export const useDb = create<State>((set, get) => ({
   skip: () => {
     const { queue } = get();
     if (queue.length === 0) return;
+    sfx.skip();
+    if (queue.some((e) => e.type === "ChecksumFailed")) playEvent(queue.find((e) => e.type === "ChecksumFailed")!, false);
     let pages = get().pages;
     for (const ev of queue) pages = applyEvent(pages, ev);
     set((s) => ({
@@ -278,9 +292,18 @@ export const useDb = create<State>((set, get) => ({
 
   setCpu: (cpuTrace, cpuStep = 0) => set({ cpuTrace, cpuStep }),
   setCpuStep: (cpuStep) => {
-    const n = get().cpuTrace?.steps.length ?? 0;
-    set({ cpuStep: Math.max(0, Math.min(cpuStep, n - 1)) });
+    const trace = get().cpuTrace;
+    const n = trace?.steps.length ?? 0;
+    const next = Math.max(0, Math.min(cpuStep, n - 1));
+    if (next !== get().cpuStep && trace) {
+      const s = trace.steps[next];
+      playOp(s.kind === "op" ? s.op : null);
+    }
+    set({ cpuStep: next });
   },
   setShowLog: (showLog) => set({ showLog }),
-  setHover: (topic, detail) => set({ hover: topic ? { topic, detail } : null }),
+  setHover: (topic, detail, object) => {
+    if (topic && get().hover?.object !== object) sfx.hover();
+    set({ hover: topic ? { topic, detail, object } : null });
+  },
 }));

@@ -87,7 +87,7 @@ export function RowLevel({ pageId, slot }: { pageId: number; slot: number }) {
       <Label position={[-1.6, 2.05, 0]} className="label3d dim">
         slot[{slot}] entry · address {addr}
       </Label>
-      <GlowBox size={[1.5, 0.55, 0.4]} position={[-2.4, 1.4, 0]} color="#5fa8ff" glow={0.2} onClick={down} topic="slot_offset" detail={`offset = ${s.offset}`} />
+      <GlowBox size={[1.5, 0.55, 0.4]} position={[-2.4, 1.4, 0]} color="#5fa8ff" glow={0.2} onClick={down} topic="slot_offset" detail={`offset = ${s.offset}`} anchor={`slot:${pageId}:${slot}`} />
       <Label position={[-2.4, 1.4, 0.3]} className="label3d cell">
         offset = {s.offset}
       </Label>
@@ -112,7 +112,7 @@ export function RowLevel({ pageId, slot }: { pageId: number; slot: number }) {
       />
 
       {/* the row's bytes */}
-      <GlowBox size={[width, 0.7, 0.5]} position={[0, -0.6, 0]} color={color} glow={0.25} onClick={down} topic="row_bytes" detail={`${s.len} bytes: "${text}"`} />
+      <GlowBox size={[width, 0.7, 0.5]} position={[0, -0.6, 0]} color={color} glow={0.25} onClick={down} topic="row_bytes" detail={`${s.len} bytes: "${text}"`} anchor={`row:${pageId}:${slot}`} />
       <Label position={[0, -0.6, 0.35]} className="label3d rowtext">
         “{text}”
       </Label>
@@ -138,6 +138,7 @@ function ByteCell({
   color,
   caption,
   showChar,
+  anchor,
 }: {
   detail: PageDetail;
   addr: number;
@@ -146,6 +147,7 @@ function ByteCell({
   color: string;
   caption?: string;
   showChar?: boolean;
+  anchor?: string;
 }) {
   const go = useDb((s) => s.go);
   const focus = useDb((s) => s.focus);
@@ -166,6 +168,7 @@ function ByteCell({
         glow={0.15}
         topic={topic}
         detail={info}
+        anchor={anchor}
         onClick={() => go({ level: "bit", pageId: detail.page_id, slot, addr })}
       />
       <Label position={[0, 0, CELL * 0.35]} className="label3d byte">
@@ -205,6 +208,7 @@ export function BytesLevel({ pageId, slot }: { pageId: number; slot: number | nu
               x={rowX(i, 12)}
               y={a < 12 ? 0.6 : -0.9}
               color={f.color}
+              anchor={a === 0 ? "bytes" : undefined}
               caption={
                 a === f.start
                   ? `${f.name.replace("header.", "")} = ${
@@ -232,7 +236,16 @@ export function BytesLevel({ pageId, slot }: { pageId: number; slot: number | nu
         slot[{slot}] entry · addresses {base} … {base + 3} · offset = {s.offset}, len = {s.len}
       </Label>
       {caps.map((c, i) => (
-        <ByteCell key={c} detail={detail} addr={base + i} x={rowX(i, 4)} y={1.6} color={i < 2 ? "#5fa8ff" : "#c77dff"} caption={c} />
+        <ByteCell
+          key={c}
+          detail={detail}
+          addr={base + i}
+          x={rowX(i, 4)}
+          y={1.6}
+          color={i < 2 ? "#5fa8ff" : "#c77dff"}
+          caption={c}
+          anchor={i === 0 ? "bytes" : undefined}
+        />
       ))}
       {s.live ? (
         <>
@@ -301,9 +314,10 @@ export function BitLevel({ pageId, addr }: { pageId: number; addr: number }) {
             <GlowBox
               size={[0.55, 1.1, 0.4]}
               position={[0, 0.3, 0]}
-              color={set ? "#ffd84d" : "#38426a"}
+              color={set ? "#ffd84d" : "#273142"}
               glow={set ? 0.6 : 0.05}
               topic="bit"
+              anchor={i === 3 ? "bits" : undefined}
               detail={`bit ${b} is ${set}, worth ${1 << b} when it's 1`}
             />
             <Label position={[0, 0.3, 0.3]} className={`label3d bit${set ? "" : " off"}`}>

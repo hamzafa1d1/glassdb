@@ -6,6 +6,10 @@ import { Line } from "@react-three/drei";
 import { hex8 } from "../../engine/types";
 import { cpuState } from "../../model/cpu";
 import { useDb } from "../../store";
+import { useRef } from "react";
+import type { Mesh } from "three";
+
+import { useAnchor } from "../../guide/anchors";
 import { GlowBox, Label, useHover } from "../common";
 
 const MEM_CELLS = 16;
@@ -13,7 +17,7 @@ const CELL = 0.46;
 const memX = (i: number) => (i - (MEM_CELLS - 1) / 2) * (CELL + 0.06);
 const REG_X = -5.6;
 const regPos = (i: number): [number, number, number] => [REG_X + (i % 2) * 2.05, 1.9 - Math.floor(i / 2) * 0.5, 0];
-const MEM_Y = -2.0;
+const MEM_Y = -1.7;
 const ALU_X = 1.6;
 
 export function CpuLevel() {
@@ -22,6 +26,8 @@ export function CpuLevel() {
   const detail = useDb((s) => s.detail);
   const st = cpuState(trace, k);
   const { bind: aluBind } = useHover("alu", undefined, false);
+  const alu = useRef<Mesh>(null);
+  useAnchor("alu", alu);
 
   if (!trace)
     return (
@@ -65,10 +71,11 @@ export function CpuLevel() {
         <group key={r.name} position={regPos(i)}>
           <GlowBox
             size={[1.9, 0.4, 0.3]}
-            color={r.changed ? "#9b7bff" : "#2b3558"}
+            color={r.changed ? "#9b7bff" : "#1a2130"}
             glow={r.changed ? 0.8 : 0.05}
             topic="registers"
             detail={`${r.name} = ${r.value}`}
+            anchor={`reg:${r.name}`}
           />
           <Label position={[0, 0, 0.25]} className="label3d reg">
             {r.name} <b>{r.value > 0xffff ? `0x${r.value.toString(16).toUpperCase()}` : r.value}</b>
@@ -78,11 +85,11 @@ export function CpuLevel() {
 
       {/* ALU */}
       <group position={[ALU_X, 0.7, 0]}>
-        <mesh rotation={[0, 0, Math.PI]} {...aluBind}>
+        <mesh ref={alu} rotation={[0, 0, Math.PI]} {...aluBind}>
           <cylinderGeometry args={[1.25, 0.7, 0.9, 4, 1]} />
           <meshStandardMaterial
-            color={st.alu ? (st.alu.ok === false ? "#8a3b3b" : "#3d6bd6") : "#2a3560"}
-            emissive={st.alu ? "#3d6bd6" : "#000000"}
+            color={st.alu ? (st.alu.ok === false ? "#8a3b3b" : "#1fb7c9") : "#1d2a3a"}
+            emissive={st.alu ? "#1fb7c9" : "#000000"}
             emissiveIntensity={st.alu ? 0.5 : 0}
             flatShading
           />
@@ -106,9 +113,10 @@ export function CpuLevel() {
         <group key={c.addr} position={[memX(i), MEM_Y, 0]}>
           <GlowBox
             size={[CELL, CELL, 0.3]}
-            color={c.active ? memColor : "#1f2742"}
+            color={c.active ? memColor : "#111722"}
             glow={c.active ? 0.9 : 0}
             topic="memory"
+            anchor={i === firstActive ? "mem-active" : undefined}
             detail={`address ${c.addr}${c.value === undefined ? "" : ` = 0x${hex8(c.value)}`}`}
           />
           <Label position={[0, 0, 0.22]} className={`label3d byte${c.active ? "" : " faint"}`}>

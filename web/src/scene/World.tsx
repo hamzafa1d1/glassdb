@@ -10,6 +10,8 @@ import { useDb } from "../store";
 import { CpuLevel } from "./levels/Cpu";
 import { BitLevel, BytesLevel, PageLevel, RowLevel } from "./levels/Inner";
 import { DbLevel, DISK_SPACING, DiskLevel } from "./levels/Outer";
+import { Pointer } from "./Pointer";
+import { Space } from "./Space";
 
 interface Shot {
   target: [number, number, number];
@@ -35,7 +37,7 @@ function shotFor(f: Focus, pageCount: number): Shot {
     case "bit":
       return { target: [0, 0.2, 0], offset: [0, 0.5, 8.6] };
     case "cpu":
-      return { target: [-0.6, 0.5, 0], offset: [0, 0.3, 13.5] };
+      return { target: [-0.6, -0.6, 0], offset: [0, 0.3, 13.5] };
   }
 }
 
@@ -126,15 +128,17 @@ export function World() {
         }
       }}
     >
-      <color attach="background" args={["#0a0e18"]} />
-      <fog attach="fog" args={["#0a0e18", 20, 50]} />
+      <color attach="background" args={["#020309"]} />
+      <fog attach="fog" args={["#020309", 24, 60]} />
+      <Space />
       <ambientLight intensity={0.6} />
       <directionalLight position={[5, 10, 6]} intensity={1.1} />
       <directionalLight position={[-6, 4, -4]} intensity={0.35} color="#88aaff" />
-      <gridHelper args={[80, 80, "#1c2540", "#111827"]} position={[0, outer ? -0.12 : -2.6, 0]} />
+      <gridHelper args={[80, 80, "#123a44", "#0a1a20"]} position={[0, outer ? -0.12 : -2.6, 0]} />
       {created && <Level />}
       <CameraRig />
       <ViewShift />
+      <Pointer />
       <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI * 0.6} minDistance={2} maxDistance={45} />
     </Canvas>
   );

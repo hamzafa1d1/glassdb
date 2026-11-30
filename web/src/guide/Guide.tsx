@@ -6,8 +6,12 @@
 
 import { useEffect, useState } from "react";
 
+import { sfx } from "../audio/sfx";
 import { LEVEL_NAME } from "../nav";
 import { useDb } from "../store";
+import type { Object3D } from "three";
+
+import { eventAnchor, levelAnchor, opAnchor } from "./anchors";
 import { LEVEL_TOPIC, sayEvent, sayOp, TOPICS, type Say } from "./topics";
 
 /** How long an event stays explained after it played. */
@@ -15,7 +19,9 @@ const EVENT_HOLD_MS = 3500;
 /** Above this many queued events (e.g. `fill 400`), narration pauses. */
 const NARRATE_MAX_QUEUE = 60;
 
-function useSay(): { say: Say; source: "hover" | "cpu" | "event" | "level" } {
+type Target = { key?: string; object?: Object3D } | null;
+
+function useSay(): { say: Say; source: "hover" | "cpu" | "event" | "level"; target: Target } {
   const hover = useDb((s) => s.hover);
   const focus = useDb((s) => s.focus);
   const current = useDb((s) => s.current);
@@ -33,29 +39,32 @@ function useSay(): { say: Say; source: "hover" | "cpu" | "event" | "level" } {
     return () => clearTimeout(t);
   }, [current, currentAt]);
 
-  if (hover) return { say: { ...TOPICS[hover.topic], detail: hover.detail }, source: "hover" };
+  if (hover) return { say: { ...TOPICS[hover.topic], detail: hover.detail }, source: "hover", target: hover.object ? { object: hover.object } : null };
 
   if (focus.level === "cpu" && trace) {
     const s = trace.steps[step];
     if (s) {
       return s.kind === "op"
-        ? { say: sayOp(s.op), source: "cpu" }
-        : { say: sayEvent(s.event) ?? { title: "Engine step", does: s.text }, source: "cpu" };
+        ? { say: sayOp(s.op), source: "cpu", target: { key: opAnchor(s.op) } }
+        : { say: sayEvent(s.event) ?? { title: "Engine step", does: s.text }, source: "cpu", target: { key: "alu" } };
     }
   }
 
   if (narrate && current && queue < NARRATE_MAX_QUEUE && performance.now() - currentAt < EVENT_HOLD_MS) {
     const say = sayEvent(current);
-    if (say) return { say, source: "event" };
+    const key = eventAnchor(current);
+    if (say) return { say, source: "event", target: key ? { key } : null };
   }
 
   if (queue >= NARRATE_MAX_QUEUE)
     return {
       say: { title: "Working…", does: `${queue} events to go. That's too fast to narrate, so I'll stay quiet until it's done.`, why: "Use the playback controls at the top to slow down or skip." },
       source: "event",
+      target: null,
     };
 
-  return { say: TOPICS[LEVEL_TOPIC[focus.level]], source: "level" };
+  const key = levelAnchor(focus);
+  return { say: TOPICS[LEVEL_TOPIC[focus.level]], source: "level", target: key ? { key } : null };
 }
 
 function Avatar({ talking, mood }: { talking: boolean; mood: "normal" | "alarm" }) {
@@ -76,11 +85,17 @@ function Avatar({ talking, mood }: { talking: boolean; mood: "normal" | "alarm" 
         {/* tiny page-stripes inside the glass: it's a database, after all */}
         <rect x="24" y="54" width="32" height="3" rx="1.5" fill="#3d8bd6" opacity="0.7" />
         <rect x="24" y="59" width="32" height="3" rx="1.5" fill="#4dbf6a" opacity="0.7" />
+        <g className="look">
         <g className="eyes">
           <ellipse cx="31" cy="36" rx="4.2" ry="5.5" fill="#0d0a24" />
           <ellipse cx="51" cy="36" rx="4.2" ry="5.5" fill="#0d0a24" />
           <circle cx="32.5" cy="34" r="1.5" fill="#fff" />
           <circle cx="52.5" cy="34" r="1.5" fill="#fff" />
+        </g>
+        </g>
+        <g className="arm">
+          <line x1="64" y1="46" x2="79" y2="46" stroke="#b7a6ff" strokeWidth="4.5" strokeLinecap="round" />
+          <circle cx="80" cy="46" r="4" fill="#efeaff" />
         </g>
         <path className="mouth" d="M34 46 Q41 51 48 46" stroke="#0d0a24" strokeWidth="2.5" fill="none" strokeLinecap="round" />
       </g>
@@ -92,14 +107,21 @@ export function Guide() {
   const open = useDb((s) => s.guideOpen);
   const narrate = useDb((s) => s.narrate);
   const focus = useDb((s) => s.focus);
-  const { say, source } = useSay();
+  const { say, source, target } = useSay();
+  const targetKey = target?.key ?? (target?.object ? target.object.uuid : "");
+  useEffect(() => {
+    useDb.setState({ pointTarget: target });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetKey]);
   const [talking, setTalking] = useState(false);
   const key = say.title + (say.detail ?? "") + (say.does ?? "");
 
   useEffect(() => {
+    if (open && source !== "hover") sfx.talk();
     setTalking(true);
     const t = setTimeout(() => setTalking(false), 900);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   const alarm = /corrupt|sabotage/i.test(say.title);

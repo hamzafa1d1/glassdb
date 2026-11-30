@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 
+import { unlockAudio } from "./audio/sfx";
 import { parent } from "./nav";
 import { World } from "./scene/World";
 import { useDb } from "./store";
@@ -31,6 +32,19 @@ function usePlayback() {
   }, [queue.length, pending, reconcile]);
 }
 
+/** Browsers only allow audio after a user gesture. */
+function useAudioUnlock() {
+  useEffect(() => {
+    const unlock = () => unlockAudio();
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+}
+
 /** Esc / Backspace go up one level (when not typing). */
 function useKeys() {
   useEffect(() => {
@@ -55,6 +69,7 @@ export default function App() {
   const guideOpen = useDb((s) => s.guideOpen);
   usePlayback();
   useKeys();
+  useAudioUnlock();
 
   useEffect(() => {
     if (booted.current) return; // React StrictMode runs effects twice in development
@@ -73,6 +88,16 @@ export default function App() {
         <Settings />
       </header>
       <ContextCard />
+      <svg className="glim-pointer" aria-hidden>
+        <defs>
+          <linearGradient id="glim-grad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#c38bff" />
+            <stop offset="1" stopColor="#6ef3ff" />
+          </linearGradient>
+        </defs>
+        <line id="glim-line" opacity="0" />
+        <circle id="glim-ring" r="12" opacity="0" />
+      </svg>
       <LogDrawer />
       <CommandBar />
       <Guide />

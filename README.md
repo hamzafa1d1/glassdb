@@ -26,7 +26,13 @@ each level removes one abstraction (Esc or ↑ goes back up):
 **Glim**, the little glass block in the bottom-left corner, is your guide.
 Point at any part and Glim explains what it is, what it does and why it's
 built that way. While commands run, Glim narrates each engine event; at the
-CPU level it explains each step. Click Glim to hide or show the bubble.
+CPU level it explains each step. Glim also points: an arm and a glowing line
+lead from Glim to the exact 3D part being explained. Click Glim to hide or
+show the bubble.
+
+Sounds are synthesized live with the Web Audio API (no audio files): zooming,
+page reads and writes, inserts, deletes, the checksum alarm, each CPU step, and
+Glim's voice. The 🔊 button at the top mutes them.
 
 The CPU level shows primitive operations recorded by the Rust code as it runs
 (`crates/engine/src/trace.rs`), including CRC32 rounds from the engine's own

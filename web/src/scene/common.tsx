@@ -6,6 +6,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { Mesh, MeshStandardMaterial } from "three";
 
 import { pageOf, type EngineEvent } from "../engine/types";
+import { useAnchor } from "../guide/anchors";
 import type { TopicId } from "../guide/topics";
 import { useDb } from "../store";
 
@@ -54,7 +55,7 @@ export function useHover(topic?: TopicId, detail?: string, clickable = true) {
         e.stopPropagation();
         setHovered(true);
         if (clickable) document.body.style.cursor = "pointer";
-        if (topic) useDb.getState().setHover(topic, detail);
+        if (topic) useDb.getState().setHover(topic, detail, e.object);
       },
       onPointerOut: () => {
         setHovered(false);
@@ -76,6 +77,7 @@ export function GlowBox({
   hoverable = false,
   topic,
   detail,
+  anchor,
 }: {
   size: [number, number, number];
   position?: [number, number, number];
@@ -86,8 +88,10 @@ export function GlowBox({
   hoverable?: boolean;
   topic?: TopicId;
   detail?: string;
+  anchor?: string;
 }) {
   const ref = useRef<Mesh>(null);
+  useAnchor(anchor, ref);
   const { hovered, bind } = useHover(topic, detail, !!onClick);
   useFrame((_, dt) => {
     const mat = ref.current?.material as MeshStandardMaterial | undefined;

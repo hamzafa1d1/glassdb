@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { isMuted, setMuted, sfx } from "../audio/sfx";
 import { describeEvent } from "../engine/types";
 import { LEVEL_NAME, LEVELS, parent, trail, type Focus } from "../nav";
 import { useDb } from "../store";
@@ -65,6 +66,7 @@ export function CommandBar() {
 
   const submit = (cmd: string) => {
     if (!cmd.trim() || busy) return;
+    sfx.click();
     void run(cmd);
     setPast((p) => [cmd, ...p.filter((x) => x !== cmd)].slice(0, 50));
     setIdx(-1);
@@ -160,8 +162,20 @@ export function Settings() {
   const scaleMode = useDb((s) => s.scaleMode);
   const showLog = useDb((s) => s.showLog);
   const setShowLog = useDb((s) => s.setShowLog);
+  const [mute, setMute] = useState(isMuted());
   return (
     <div className="settings">
+      <button
+        className="sound"
+        onClick={() => {
+          setMuted(!mute);
+          setMute(!mute);
+          if (mute) sfx.click();
+        }}
+        title={mute ? "Turn sound on" : "Mute"}
+      >
+        {mute ? "🔇" : "🔊"}
+      </button>
       <button className="log-toggle" onClick={() => setShowLog(!showLog)} title="Command and event log">
         log
       </button>
