@@ -8,6 +8,8 @@ slots, garbage being compacted, checksums catching corruption.
 The engine is compiled to WebAssembly and runs inside your browser, so the live
 demo needs no server at all.
 
+**▶ Live demo: https://hamzafa1d1.github.io/glassdb/**
+
 > **Status:** Phase 1 of 12 (pages and disk). See the [roadmap](docs/PLAN.md).
 
 ## How it works
